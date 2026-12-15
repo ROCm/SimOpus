@@ -1,5 +1,5 @@
 # Default owners for paths without a more specific rule
-* @Jeff010101 @GoldenGrapeGentleman
+* @Jeff010101 @GoldenGrapeGentleman @billishyahao
 
 # CLI and SDK, including simulation, collection and PerfDB
 /src/simopus/cli/ @Jeff010101 @yucshen
