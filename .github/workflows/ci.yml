@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  required:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Lint
+        run: ruff check
+      - name: Check formatting
+        run: git ls-files -z '*.py' | xargs -0 ruff format --check
+        shell: bash
+      - name: Check types
+        run: mypy
+      - name: Run CPU unit tests
+        run: python -m pytest -q tests/unit
+
+      - name: Build the source distribution and wheel
+        run: python -m build --no-isolation --outdir "$RUNNER_TEMP/dist"
+      - name: Check the installed wheel outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv smoke
+          smoke/bin/python -m pip install dist/*.whl
+          smoke/bin/python -m pip check
+          smoke/bin/simopus --version
+          smoke/bin/simopus --help
+          for command in collector estimator simulator perfdb; do
+            smoke/bin/simopus "$command" --help > /dev/null
+          done

@@ -17,10 +17,10 @@ license = "Apache-2.0"
 dependencies = ["packaging>=23.0", "pydantic-settings>=2.7", "pyyaml>=5.1", "sqlalchemy>=2.0.37"]
 
 [project.optional-dependencies]
-dev = ["build>=1.2", "hatchling>=1.27", "ruff==0.16.8", "mypy==2.4.0", "aiohttp", "matplotlib"]
+dev = ["build>=1.2", "hatchling>=1.27", "pytest>=7", "ruff==0.16.8", "mypy==2.4.0", "aiohttp", "matplotlib"]
 accuracy = ["aiohttp", "matplotlib", "numpy"]
 analysis = ["matplotlib"]
-all = ["build>=1.2", "hatchling>=1.27", "ruff==0.16.8", "mypy==2.4.0", "aiohttp", "matplotlib", "numpy"]
+all = ["build>=1.2", "hatchling>=1.27", "pytest>=7", "ruff==0.16.8", "mypy==2.4.0", "aiohttp", "matplotlib", "numpy"]
 
 [project.scripts]
 simopus = "simopus.cli:main"
