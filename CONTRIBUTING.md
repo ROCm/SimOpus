@@ -10,6 +10,25 @@ and the page that owns each kind of change. The
 [design rules](docs/developer/design-rules.md) apply when a change touches shared costs,
 moves behavior between components or integrates a model.
 
+## Start a branch
+
+If you have write access, clone [ROCm/SimOpus](https://github.com/ROCm/SimOpus).
+Otherwise, fork the repository on GitHub and clone your fork. If you already
+have a fork, sync its `main` branch with `ROCm/SimOpus:main` first. In both
+cases, `origin` points to the repository you cloned.
+
+Start each change from an up-to-date `main`. Here is an example for a fix.
+
+```bash
+git fetch origin
+git switch -c fix/prediction-output origin/main
+```
+
+Choose a short branch name that describes the change, such as
+`feature/batch-report` or `docs/quickstart`. Submit changes to `main` through a
+[pull request](#pull-requests). Direct pushes, force pushes and deletion
+are blocked on `main` and `release/*`.
+
 ## Set up
 
 SimOpus supports Python 3.12, and the commands below use it and Bash. SimOpus also installs
@@ -22,10 +41,11 @@ python -m pip install -e ".[dev]"
 simopus --help
 ```
 
-The `simopus` wheel holds no PerfDB, so a development checkout names one. The collection
-runs are in the released PerfDB: `perfdb.sqlite`, published with a SimOpus release and not
-part of the checkout. Keep the file in a directory of your own and set the variable in
-every shell:
+The wheel and source checkout omit `perfdb.sqlite`. For work that needs
+measurements, use a compatible local PerfDB or extract the matching archive
+from [Releases](https://github.com/ROCm/SimOpus/releases) when available.
+In each shell, point `SIMOPUS_PERFDB_DIR` at the directory containing
+`perfdb.sqlite`.
 
 ```bash
 export SIMOPUS_PERFDB_DIR=/path/to/perfdb-dir
@@ -83,8 +103,8 @@ procedure instead of adding another account of the same behavior.
 
 ## Before you push
 
-Before you open or update a pull request with code changes, run the linters: Ruff, Ruff's
-formatter on every tracked Python file, and Mypy.
+For code changes, run Ruff, the formatter and Mypy before opening or updating a
+pull request. Run the CPU unit tests that cover your change when available.
 
 ```bash
 ruff check
@@ -122,20 +142,69 @@ Record GPU, framework, source, image, model and workload identities with results
 
 ## Pull requests
 
-Use an issue for work that needs design, coordination or follow-up. State the
-change, affected interfaces, acceptance checks and dependencies. Keep each PR
-independently reviewable and fill in the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
-A change to an API, a schema, dispatch or a boundary between layers needs design review
-before it merges and before dependent work starts: list it under **Contracts touched** in
-the template.
+### Open a pull request
 
-Merge only when GitHub can merge the PR into `main` without conflicts. Updating a
+Use an issue for work that needs design, coordination or follow-up. State the
+change, affected interfaces, acceptance checks and dependencies. Keep each
+pull request (PR) focused on one change. After committing your work, push
+your branch to `origin`.
+
+```bash
+git push -u origin HEAD
+```
+
+On GitHub, open a PR against `main` in `ROCm/SimOpus`. If you used a fork, select
+your fork and branch as the source. Fill in the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
+Explain what changed and why, list the commands you ran and their results, and
+note any checks you skipped and why.
+
+List changes to APIs, schemas, dispatch or boundaries between layers under
+**Contracts touched**. Complete design review before merging or starting dependent
+work. Update the [support matrices](docs/user/README.md#select-a-supported-configuration)
+only when implementation or measured results change.
+
+Keep assignments, blockers and progress in issues and PRs. Updating a
 conflict-free PR branch after `main` advances is optional.
 
-Report commands and actual results, including checks not run. Keep assignments,
-blockers and delivery progress in issues/PRs. Update the
-[support matrices](docs/user/README.md#select-a-supported-configuration)
-only when implementation or measured results change.
+### Review and merge
+
+1. Mark the PR ready for review. GitHub requests reviews from the relevant
+   [code owners](.github/CODEOWNERS). Any reviewer with write access other
+   than the author can provide the required approval.
+2. Address feedback on the same branch and resolve all review conversations.
+   Changes to the diff invalidate previous approvals. Request a fresh review
+   after making changes.
+3. Check the latest commit for conflicts and review the local verification
+   results. The repository currently has no required CI checks. Once checks
+   are required, wait for all of them to pass on that commit.
+4. Use **Squash and merge** to add one commit to the target branch. Explain
+   what changed and why, and preserve contributor credit.
+
+By default, merging requires one approval. On `main` only, designated
+administrators may waive that approval when merging their own or another
+contributor's PR. They must still use a PR, resolve all conversations and
+satisfy any required checks.
+
+### Backport a change to a release branch
+
+Land the change on `main` first. For a fix or documentation update that also
+applies to a maintained version, start a new branch from that version and
+apply the squash commit from `main`. For example, in a clone of
+`ROCm/SimOpus`, set `MAIN_COMMIT` to that commit's SHA and run the following.
+
+```bash
+git fetch origin
+git switch -c backport/0.1.0-prediction-output origin/release/0.1.0
+git cherry-pick -x "${MAIN_COMMIT:?Set MAIN_COMMIT to the squash commit SHA}"
+git push -u origin HEAD
+```
+
+Verify the change against the release branch. Open a PR targeting
+`release/0.1.0` and link the original PR. Release branches require an
+independent approval even when an administrator merges the PR. A backport
+leaves existing version tags in place.
+
+## License and support
 
 Contributions use the [Apache License 2.0](LICENSE). Submit only code and data
 you are authorized to distribute. See [SUPPORT.md](SUPPORT.md),
