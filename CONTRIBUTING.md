@@ -24,10 +24,25 @@ git fetch origin
 git switch -c fix/prediction-output origin/main
 ```
 
-Choose a short branch name that describes the change, such as
-`feature/batch-report` or `docs/quickstart`. Submit changes to `main` through a
-[pull request](#pull-requests). Direct pushes, force pushes and deletion
-are blocked on `main` and `release/*`.
+Use one branch per change. Choose a prefix for the work and a short,
+lowercase description with words separated by hyphens. The same rules apply
+to people and automated assistants. Keep tool and assistant names out of
+branch names.
+
+| Change | Example |
+| --- | --- |
+| Feature | `feature/batch-report` |
+| Bug fix | `fix/prediction-output` |
+| Documentation | `docs/quickstart` |
+| Refactoring | `refactor/recipe-loader` |
+| Continuous integration | `ci/basic-checks` |
+
+Reserve `release/*` for maintained versions. For a
+[backport](#backport-a-change-to-a-release-branch), branch from the target
+release and use `backport/<version>-<description>`.
+
+Submit changes to `main` through a [pull request](#pull-requests). Direct
+pushes, force pushes and deletion are blocked on `main` and `release/*`.
 
 ## Set up
 
@@ -85,7 +100,7 @@ and to every contributor and assistant session.
 | Change | Local checks |
 | --- | --- |
 | Documentation only | Follow [Documentation](#documentation); no PerfDB or prediction run |
-| Python code | Run the [code checks](#before-you-push) |
+| Python code | Run the [code checks and unit tests](#before-you-push) |
 
 When changing public behavior, run the affected caller examples and update the owning
 API/CLI page.
@@ -103,14 +118,20 @@ procedure instead of adding another account of the same behavior.
 
 ## Before you push
 
-For code changes, run Ruff, the formatter and Mypy before opening or updating a
-pull request. Run the CPU unit tests that cover your change when available.
+For code changes, run the following from the repository root after
+[setting up the development environment](#set-up).
 
 ```bash
 ruff check
-ruff format --check $(git ls-files '*.py')
+git ls-files -z '*.py' | xargs -0 ruff format --check
 mypy
+python -m pytest -q tests/unit
 ```
+
+For a feature, add a test of the public behavior. For a bug fix, include a
+case that fails before the fix. Put it in `tests/unit/<module>/test_*.py`
+alongside related tests. The suite runs on CPU without network access,
+model downloads or a measured PerfDB. Use small, local inputs.
 
 For a packaging change, also build the distributions with the `build` and `hatchling` of
 the `dev` extra, and install the wheel in a new environment outside the checkout.
@@ -174,11 +195,15 @@ conflict-free PR branch after `main` advances is optional.
 2. Address feedback on the same branch and resolve all review conversations.
    Changes to the diff invalidate previous approvals. Request a fresh review
    after making changes.
-3. Check the latest commit for conflicts and review the local verification
-   results. The repository currently has no required CI checks. Once checks
-   are required, wait for all of them to pass on that commit.
+3. Check for conflicts and review the local verification results. On PRs to
+   `main`, including documentation changes, wait for `required` to pass on
+   the latest revision. It runs the [code checks and unit tests](#before-you-push),
+   builds the wheel from the source distribution and checks the installed CLI
+   in a clean environment. Pushing another commit cancels the previous run
+   for that PR.
 4. Use **Squash and merge** to add one commit to the target branch. Explain
    what changed and why, and preserve contributor credit.
+   Delete the development branch after merging if it still exists.
 
 By default, merging requires one approval. On `main` only, designated
 administrators may waive that approval when merging their own or another
