@@ -1,16 +1,17 @@
-# Default maintainer for the CLI, SDK and other paths.
-* @Jeff010101
+# Default owners for paths without a more specific rule
+* @Jeff010101 @GoldenGrapeGentleman
 
-# Model estimation and accuracy
+# CLI and SDK, including simulation, collection and PerfDB
+/src/simopus/cli/ @Jeff010101 @yucshen
+/src/simopus/sdk/ @Jeff010101 @yucshen
+
+# Estimator overrides the CLI and SDK defaults
+/src/simopus/cli/estimator/ @Jeff010101 @charxwu
 /src/simopus/sdk/estimator/ @Jeff010101 @charxwu
-
-# Collection and performance data
-/src/simopus/sdk/collector/ @Jeff010101 @yucshen
-/src/simopus/sdk/perfdb/ @Jeff010101 @yucshen
 
 # Repository automation and images
 /.github/ @Jeff010101 @yucshen
 /docker/ @Jeff010101 @yucshen
 
-# Documentation
+# Documentation and examples
 /docs/ @Jeff010101 @billishyahao
