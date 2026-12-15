@@ -229,6 +229,21 @@ Verify the change against the release branch. Open a PR targeting
 independent approval even when an administrator merges the PR. A backport
 leaves existing version tags in place.
 
+## Releases
+
+Maintainers start a release series by creating a branch such as
+`release/0.1.0` from a selected commit on `main`. Backport independent fixes
+in separate PRs. Several backports can ship together in one patch release,
+such as `v0.1.1` from `release/0.1.0`.
+
+For each code release, check the version in [pyproject.toml](pyproject.toml),
+verify a clean install and run the relevant tests on the candidate commit.
+Tag that commit as `vX.Y.Z`. Keep published tags fixed.
+
+Version PerfDB independently. In the release notes, identify the compatible
+code tag or commit. Verify the SQLite archive against `SHA256SUMS` and attach
+both files to the draft. Create the `perfdb-vX.Y.Z` tag when publishing.
+
 ## License and support
 
 Contributions use the [Apache License 2.0](LICENSE). Submit only code and data

@@ -92,8 +92,8 @@ the Fixed comparisons and use AgentX for the longer replay.
 | Reuse a model family for a local checkpoint description | [Describe a model](estimator/model-description/README.md) |
 
 The first Built-in Estimator examples read MI355X collections, which your PerfDB
-directory must already hold. The collection exercises measure on MI350X or MI355X
-devices into a collection run of their own.
+directory must already hold. The [collection examples](collector/README.md)
+cover planning on CPU and collecting measurements on MI350X or MI355X.
 
 </details>
 
