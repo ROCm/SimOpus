@@ -29,14 +29,16 @@ optimization opportunities, and reduce the time and cost of experimentation.
 
 ## 🚀 Quick start
 
-Start with a CPU example:
+Choose a [workflow](docs/user/README.md) to try on CPU.
 
-- **Run a first serving simulation:** [Set up the environment](docs/user/sglang-simulator-setup.md),
+- **Simulate concurrent requests and prefix reuse.**
+  [Set up the SGLang Simulator](docs/user/sglang-simulator-setup.md),
   then follow the [first serving simulation](docs/examples/simulator/first-simulation/README.md)
   to get request timings and serving throughput.
-- **Run a first estimation:** [Set up the environment](docs/user/built-in-estimator-setup.md),
+- **Estimate performance for a given batch size.**
+  [Set up the Built-in Estimator](docs/user/built-in-estimator-setup.md),
   then run the [Kimi-K3 example](docs/examples/estimator/first-prediction/README.md)
-  to get latency and throughput estimates.
+  to estimate model-forward latency and throughput.
 
 Both examples run in the SimOpus image with compatible PerfDB measurements supplied
 separately. Follow [reading results](docs/user/results.md) to interpret the latency

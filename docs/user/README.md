@@ -7,8 +7,12 @@ used in these guides.
 
 | Your question | Workflow | Start here |
 | --- | --- | --- |
-| How do input and output lengths, batch size or the layout across GPUs affect performance? | **Built-in Estimator** composes compatible execution costs with a simplified system model | [Prepare the SimOpus image](built-in-estimator-setup.md) → [estimate one Kimi-K3 workload](../examples/estimator/first-prediction/README.md) |
-| How do requests, scheduling and prefix-cache behavior interact? | **SGLang Simulator**, the current Framework Simulator, runs native SGLang serving logic with SimOpus costs on a virtual clock, which counts simulated serving time | [Prepare the SimOpus image](sglang-simulator-setup.md) → [run one serving simulation](../examples/simulator/first-simulation/README.md) |
+| How do batch size, input and output lengths, cached prefix length and GPU layout affect model performance? | **Built-in Estimator** composes compatible execution costs with a simplified system model | [Prepare the SimOpus image](built-in-estimator-setup.md) → [estimate one Kimi-K3 workload](../examples/estimator/first-prediction/README.md) |
+| How do client concurrency, scheduling and prefix reuse across requests affect serving performance? | **SGLang Simulator**, the current Framework Simulator, runs native SGLang serving logic with SimOpus costs on a virtual clock, which counts simulated serving time | [Prepare the SimOpus image](sglang-simulator-setup.md) → [run one serving simulation](../examples/simulator/first-simulation/README.md) |
+
+A **batch size of 4** means the model processes four requests together.
+With **client concurrency of 4**, the client keeps four requests active.
+Even when request lengths are fixed, SGLang chooses which requests to batch at each step.
 
 [Watch both CPU workflows](../examples/README.md#walkthrough) before choosing,
 or follow the [Built-in Estimator](built-in-estimator-guide.md) and
