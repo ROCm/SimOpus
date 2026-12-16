@@ -1,0 +1,73 @@
+schema_version: 1
+id: kimi-k3-mi355x-sglang-0522-tp8
+owner: simopus-team
+enabled: true
+
+model:
+  id: moonshotai/Kimi-K3
+  revision: a590ce090cb049c93a33dfe8c208ec652aa20503
+
+platform:
+  gpu: mi355x
+  gpu_count: 8
+  topology: xgmi-8
+
+framework:
+  name: sglang
+  version: 0.5.22
+
+perfdb:
+  # MI355X collection used in the 35-point Kimi-K3 study.
+  release_id: perfdb-local
+  collected_at: ["2026-12-07T20:11Z"]
+
+scenarios:
+  - id: 8k-1k
+    isl: 8192
+    osl: 1024
+  - id: 2k-1k
+    isl: 2048
+    osl: 1024
+  - id: 1k-1k
+    isl: 1024
+    osl: 1024
+  - id: 1k-512
+    isl: 1024
+    osl: 512
+  - id: 512-512
+    isl: 512
+    osl: 512
+
+precisions:
+  - id: bf16-fp8-kv
+    attn_dtype: bfloat16
+    kv_cache_dtype: fp8
+
+search_space:
+  static:
+    batch_size: [1, 2, 4, 8, 16, 32, 64]
+    tp_size: [8]
+    pp_size: [1]
+    attention_dp_size: [1]
+    moe_tp_size: [8]
+    moe_ep_size: [1]
+    prefill_exec_mode: [eager]
+    decode_exec_mode: [cuda_graph]
+    moe_distribution: [auto]
+    chunked_prefill_size: [16384]
+  disagg: null
+
+tasks:
+  prediction: true
+  real_run: true
+
+schedule:
+  daily: false
+  manual: true
+
+policy:
+  timeout_seconds: 21600
+  warmup_runs: 0
+  repetitions: 1
+  aggregation: median
+  visibility: internal
