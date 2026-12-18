@@ -155,6 +155,11 @@ def test_flash_family_becomes_twelve_tasks_and_one_merged_delivery(
     daemon, gpu = direct
     src = Path(source).resolve()
     rev = git(src, "rev-parse", "HEAD")
+    # Both sites hold the two models where the profile names them.
+    gpu["model_mounts"] = {
+        str(tmp_path / role): str(tmp_path / role) for role in ("target", "draft")
+    }
+    daemon.cfg["sites"]["test"]["model_mounts"] = gpu["model_mounts"]
     host = dict(
         gpu, root=str(tmp_path / "host"), scratch=str(tmp_path / "host-scratch")
     )

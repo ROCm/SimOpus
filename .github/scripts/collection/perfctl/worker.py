@@ -29,7 +29,7 @@ from .common import (
 )
 from .containers import bounded_run, managed, resource_limits, run_options, stop_process
 from .delivery import MAX_DATABASE, MAX_INPUT
-from .models import fingerprint, inputs, mount, verify_models
+from .models import approved, fingerprint, inputs, mount, verify_models
 
 LOG_LIMIT = 1 << 20
 VERIFY_TIMEOUT = 120
@@ -467,7 +467,9 @@ def command(root, work, meta, args):
         shown = {}
         for path in meta.get("model_paths", {}).values():
             # A site may mount a directory above the model, where its links lead.
-            inside, local = mount(path, meta.get("mounts")) or (path, path)
+            found = mount(path, meta.get("mounts"))
+            require(found, "unapproved site model mount")
+            inside, local = found
             require(not Path(inside).is_relative_to("/perfctl"), "reserved model path")
             shown[inside] = local
         for inside, local in sorted(shown.items()):
@@ -862,6 +864,11 @@ def _execute(
             args += ["--image", meta["image"]]
             bound_host = not spec["gpus"] and meta["inherit_slurm_cgroup"]
             try:
+                # The settings of this host decide, whatever admitted the attempt.
+                require(
+                    approved(meta.get("model_paths", {}).values(), mounts or {}),
+                    "unapproved site model mount",
+                )
                 count = rocm_device_count(site, spec["gpus"], meta["image"])
                 measurement = dict(meta, rocm_device_count=count)
                 if not spec["gpus"] and (

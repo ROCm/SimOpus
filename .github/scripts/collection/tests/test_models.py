@@ -9,7 +9,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from conftest import staged
+from conftest import container_site, staged
 from perfctl import models, snapshot, worker
 from perfctl.common import digest, encode, read
 from perfctl.delivery import recipe_id
@@ -310,7 +310,7 @@ def test_model_a_build_was_not_shown_is_named_but_never_read(tmp_path, monkeypat
         models.verify_models(dict(meta, models={}, image=None), mounts)
 
 
-MOUNTS = {"/models/hub": "/data/cache", "/models/hub/own": "/srv/own", "/m": "/w"}
+MOUNTS = {"/models/hub": "/data/cache", "/weights/own": "/srv/own", "/m": "/w"}
 
 
 @pytest.mark.parametrize(
@@ -318,33 +318,114 @@ MOUNTS = {"/models/hub": "/data/cache", "/models/hub/own": "/srv/own", "/m": "/w
     [
         ("/models/hub", "/data/cache"),
         ("/models/hub/models--lab--tiny/snapshots/01", None),
-        ("/models/hub/own", "/srv/own"),
-        ("/models/hub/own/tiny", "/srv/own/tiny"),
+        ("/weights/own", "/srv/own"),
+        ("/weights/own/tiny", "/srv/own/tiny"),
         ("/m", "/w"),
         ("/models/hubs/tiny", "/models/hubs/tiny"),
         ("/models", "/models"),
         ("/elsewhere/models/hub", "/elsewhere/models/hub"),
+        # ".." would lead out of the directory a site names: such a path is in none.
+        ("/models/hub/../../etc", "/models/hub/../../etc"),
+        ("/weights/own/..", "/weights/own/.."),
     ],
 )
 def test_site_names_a_model_directory_or_one_above_it(path, local):
     if local is None:
         local = "/data/cache/models--lab--tiny/snapshots/01"
     known = local != path
+    models.check_mounts(MOUNTS)
     assert models.replica(path, MOUNTS) == local
     assert models.approved([path], MOUNTS) is known
     assert models.approved(["/m", path], list(MOUNTS)) is known
     assert (models.mount(path, MOUNTS) is not None) is known
     assert models.replica(path, None) == models.replica(path, {}) == path
     assert not models.approved([path], [])
-
-
-def test_model_path_cannot_leave_the_directory_a_site_names():
-    for path in ("/models/hub/../../etc", "/models/hub/own/.."):
-        with pytest.raises(ValueError, match="invalid model path"):
-            models.replica(path, MOUNTS)
-        with pytest.raises(ValueError, match="invalid model path"):
-            models.approved([path], MOUNTS)
     assert models.approved([], MOUNTS) and models.approved([], [])
+
+
+@pytest.mark.parametrize(
+    "mounts,reason",
+    [
+        # The inner directory would hide what the outer one holds on the host.
+        ({"/models": "/cache", "/models/draft": "/new"}, "inside another"),
+        ({"/models/hub": "/a", "/models/hub/": "/b"}, "inside another"),
+        ({"/models///": "/parent", "/models/x": "/child"}, "inside another"),
+        # Docker reads a relative source as the name of a volume.
+        ({"/models": "cache"}, "invalid model_mounts"),
+        ({"models": "/cache"}, "invalid model_mounts"),
+        ({"/models/../etc": "/cache"}, "invalid model_mounts"),
+        ({"/models": "/cache/../.."}, "invalid model_mounts"),
+        ({"/a:b": "/c"}, "invalid model_mounts"),
+        ({"/models": None}, "invalid model_mounts"),
+        (["/models"], "invalid model_mounts"),
+    ],
+)
+def test_site_refuses_model_mounts_that_show_other_files(lab, mounts, reason):
+    with pytest.raises(ValueError, match=reason):
+        models.check_mounts(mounts)
+    with pytest.raises(ValueError, match=reason):
+        Site(dict(lab[1], model_mounts=mounts))
+
+
+def test_model_link_out_of_its_mount_is_not_the_file_the_collector_reads(tmp_path):
+    """The collector follows a link inside the container, the site on the host."""
+    cache, other = tmp_path / "cache", tmp_path / "other"
+    for folder in (cache / "target", cache / "draft", other):
+        folder.mkdir(parents=True)
+    (cache / "draft/weights").write_bytes(b"what the host holds beside the model")
+    (other / "weights").write_bytes(b"what another directory holds")
+    (cache / "target/config").write_bytes(b"{}")
+    target = cache / "target"
+    (target / "weights").symlink_to("../draft/weights")
+    identity = models.identities({"target/tiny": str(target)})
+    meta = dict(
+        model_paths={"target/tiny": "/models/target"}, models=identity, image="fixture"
+    )
+    # Mounted whole, the cache shows the container the same file behind the link.
+    assert models.verify_models(meta, {"/models": str(cache)})
+    # Mounted alone, the model directory does not hold the file its link names.
+    with pytest.raises(ValueError, match="model link leaves its mount"):
+        models.verify_models(meta, {"/models/target": str(target)})
+    (target / "weights").unlink()
+    (target / "weights").symlink_to(other / "weights")
+    with pytest.raises(ValueError, match="model link leaves its mount"):
+        models.verify_models(meta, {"/models": str(cache)})
+
+
+def test_worker_mounts_no_model_its_own_settings_do_not_name(lab, tmp_path):
+    """What admitted an attempt may have named a mount that this host does not."""
+    cfg, s, rev, *_ = lab
+    container_site(s)
+    bundle = Path(s["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    paths = {"target/tiny": "/models/hub/tiny"}
+    bundle.write_text(json.dumps(read(bundle) | dict(model_paths=paths, models={})))
+    s["model_mounts"] = {"/models/hub": str(tmp_path / "node-local")}
+    intent = staged(lab)
+    site = Site(s)
+    assert site.submit(intent)["state"] == "QUEUED"
+    # The compute node, or a later edit, has settings without that mount.
+    s["model_mounts"] = {}
+    folder = site.folder(intent["attempt"])
+    failed = Site(s).work(intent["attempt"])
+    assert (failed["state"], failed["retryable"]) == ("FAILED", False)
+    assert failed["reason"] == "unapproved site model mount"
+    assert not (folder / "started").exists()
+    assert not (Path(s["scratch"]) / intent["attempt"]).exists()
+
+
+def test_profile_of_a_model_that_only_sites_hold_has_a_recipe(lab, tmp_path):
+    model = tmp_path / "held"
+    model.mkdir()
+    (model / "weights").write_bytes(b"fixture")
+    settings = {
+        "root": str(tmp_path / "builder"),
+        "profiles": {"tiny": {"family": True, "checkpoint": "/node-local/model"}},
+    }
+    away = recipe_id(settings, "tiny")
+    settings["profiles"]["tiny"]["extra_models"] = {"draft": str(model)}
+    held = recipe_id(settings, "tiny")
+    (model / "weights").write_bytes(b"changed")
+    assert len({away, held, recipe_id(settings, "tiny")}) == 3
 
 
 def test_preverified_models_do_not_reread_weights_on_submission(

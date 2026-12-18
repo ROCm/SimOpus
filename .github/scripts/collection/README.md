@@ -144,7 +144,9 @@ A link in a model directory is read as the file or folder it names. A
 snapshot of a Hugging Face cache links into folders beside it. Name the
 root of the cache in `model_mounts`, so that the links lead to their
 files inside the container too. A job then names the snapshot below that
-root.
+root. A site refuses a replica with a recorded identity whose links lead
+out of the directory it mounts: the collector would read another file
+there, or none.
 
 ## Site settings
 
@@ -174,7 +176,7 @@ to `site.json`.
 | `verification_runtime` | Site runtime | Container runtime used during recovery |
 | `profiles` | No automatic profiles | Approved names. If omitted, preinstalled profiles remain available |
 | `direct_inputs` | False | Allow submitted configs and plans |
-| `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there |
+| `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there. Absolute paths, none inside another |
 | `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
 | `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
 | `engine_env` | Empty | Allowed measurement engine overrides listed below |

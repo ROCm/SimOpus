@@ -232,3 +232,25 @@ def test_job_of_two_prefixes_is_measured_on_two_engines(tmp_path, checkpoint):
     assert prepare(Path(source), whole, config=config, image=image)["parts"] == [
         "flash"
     ]
+
+
+def test_plan_whose_checkpoint_leaves_the_approved_directory_is_refused(tmp_path):
+    """A refusal of the input, which no later build of the same request changes."""
+    from perfctl.build import InputError
+
+    plan = read(JOBS / "deepseek-v41-flash-tp2.json")
+    (model,) = plan["launch"]["checkpoint"]
+    plan["launch"]["checkpoint"][model] = "/models/hub/../outside"
+    changed = tmp_path / "plan.json"
+    changed.write_text(json.dumps(plan))
+    with pytest.raises(InputError, match="undeclared model files"):
+        prepare(
+            Path(source),
+            tmp_path / "bundle",
+            plan=changed,
+            image="fixture@sha256:" + "a" * 64,
+            gpu=plan["platform"]["gpu"],
+            framework=plan["platform"]["framework_build"],
+            split=True,
+            allowed_models={"/models/hub"},
+        )
