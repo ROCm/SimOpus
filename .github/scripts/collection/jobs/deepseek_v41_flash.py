@@ -1,92 +1,126 @@
 #!/usr/bin/env python3
-"""Write the complete plans of the DeepSeek V4.1 Flash family grid.
+"""Write the collect job of the DeepSeek V4.1 Flash family grid.
 
-    SIMOPUS_PERFDB_DIR=DIR deepseek_v41_flash.py GPU FRAMEWORK_BUILD CHECKPOINT OUT
+    deepseek_v41_flash.py CHECKPOINT > deepseek-v41-flash.yaml
 
-A collect job names a grid of its own, and the work SimOpus plans for the
-family of a model is no grid: it follows from the default scan points of the
-family. This writes that work as complete plans, which
-`simopus collector --run --plan` collects: the speculative worker segments
-at TP2 and at TP4, one plan for each size because one Engine has one size.
-The Engine arguments and the pass limit are those of the release collection
-in `perfctl/planner.py`.
+The work SimOpus plans for the family of the model is no product of axes: it
+follows from the scan points of the family. This writes those points as the
+entries of one collect job, each entry a product that holds family points
+only: the speculative worker segments at TP2 and at TP4. The Engine arguments
+and the pass limit are those of the release collection in `perfctl/planner.py`.
 
-A complete plan belongs to its platform. Write the plans again for another
-GPU or framework build, and for another place of the checkpoint. DIR holds
-an initialized PerfDB, whose operation registry planning reads.
+A job has one set of Engine arguments, so both sizes are measured with it. A
+job cannot name the attention variant of a decode step either: the decode
+points for which the family forces one are left out, and the script says how
+many on standard error.
+
+CHECKPOINT is where the collecting machine shows the weights.
 """
 
-import json
 import sys
-from dataclasses import replace
+from collections import defaultdict
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from perfctl.planner import (  # noqa: E402
-    V41,
-    V41_ENGINE,
-    V41_PASS_SECONDS,
-    V41_TP4_OVERRIDES,
-)
-from simopus.cli.collector.jobs.config import Job  # noqa: E402
-from simopus.cli.collector.jobs.planning import (  # noqa: E402
-    CompletePlan,
-    Platform,
-    Work,
-    collections_of,
-    complete_plan,
-)
-from simopus.sdk import (  # noqa: E402
-    generate_collect_plan,
-    resolve_perfdb_dir,
-    use_database,
+from perfctl.planner import V41, V41_ENGINE, V41_PASS_SECONDS  # noqa: E402
+from simopus.sdk.estimator.models.umd.scan_grids import (  # noqa: E402
+    get_worker_scan_points,
 )
 
+FAMILY = "DEEPSEEKV41"
 SIZES = (2, 4)
+HEAD = """\
+# Written by deepseek_v41_flash.py, which says what this job holds. Change the
+# script and write the job again.
+"""
 
 
-def plans(platform, checkpoint, directory):
-    """Return the text of the plan of each tensor-parallel size, by file name."""
-    family = generate_collect_plan(
-        f"{platform.gpu}_{platform.framework}_framework",
-        version=platform.release,
-        models=[V41],
-    )
-    ops = {op for found in collections_of(V41, ["dspark_segments"]) for op in found.ops}
-    written = {}
-    for tp in SIZES:
-        tasks = [
-            replace(task, shapes=shapes)
-            for task in family.tasks
-            if task.op in ops
-            and (shapes := [s for s in task.shapes if s["tp_size"] == tp])
-        ]
-        work = replace(
-            family,
-            tasks=tuple(tasks),
-            companion_ops=tuple(op for op in family.companion_ops if op in ops),
-        )
-        arguments = {"tp_size": tp, **V41_ENGINE}
-        if tp == 4:
-            arguments.update(V41_TP4_OVERRIDES)
-        job = Job(timeout=V41_PASS_SECONDS, engine_arguments=arguments)
-        launch = complete_plan(job, platform, base=directory).launch
-        plan = CompletePlan(
-            platform,
-            works=(Work(V41, work),),
-            launch={**launch, "checkpoint": {V41: checkpoint}},
-            source={"description": f"{V41} worker segments of the family at TP{tp}"},
-        )
-        text = json.dumps(plan.to_dict(), separators=(",", ":")) + "\n"
-        written[f"deepseek-v41-flash-tp{tp}.json"] = text
-    return written
+def products(table):
+    """Group ``{row: {column: values}}`` into products of rows, columns and values.
+
+    Columns of a row that hold the same values go together, and so do the rows
+    that then name the same columns and values.
+
+    Example:
+        ``products({0: {1: {16, 32}, 2: {16, 32}}, 4096: {1: {16, 32}, 2: {16, 32}}})``
+        -> ``[((0, 4096), (1, 2), (16, 32))]``
+    """
+    groups = defaultdict(list)
+    for row, columns in table.items():
+        shared = defaultdict(list)
+        for column, values in columns.items():
+            shared[tuple(sorted(values))].append(column)
+        for values, found in shared.items():
+            groups[tuple(sorted(found)), values].append(row)
+    found = [
+        (tuple(sorted(rows)), columns, values)
+        for (columns, values), rows in groups.items()
+    ]
+    return sorted(found)
+
+
+def grids():
+    """Return the grid of every entry by name, and the decode points left out."""
+    entries, forced = {}, 0
+    for size in SIZES:
+        prefill = defaultdict(lambda: defaultdict(set))
+        for point in get_worker_scan_points(FAMILY, "prefill"):
+            if point["tp"] == size:
+                prefill[point["P"]][point["B"]].add(point["E"])
+        for number, (prefixes, batches, extends) in enumerate(products(prefill)):
+            entries[f"tp{size}-prefill-{number:02d}"] = {
+                "tp_size": [size],
+                "batch_size": list(batches),
+                "prefill_prefix_len": list(prefixes),
+                "prefill_extend_len": list(extends),
+            }
+        decode = defaultdict(lambda: defaultdict(set))
+        for point in get_worker_scan_points(FAMILY, "decode"):
+            if point["tp"] != size:
+                continue
+            if "target_attention_variant" in point:
+                forced += 1
+                continue
+            # A decode step has one length: the product is of tokens and batches.
+            decode[point["G"]][point["B"]].add(0)
+        for number, (tokens, batches, _) in enumerate(products(decode)):
+            entries[f"tp{size}-decode-{number:02d}"] = {
+                "tp_size": [size],
+                "batch_size": list(batches),
+                "decode_prefix_len": list(tokens),
+            }
+    return entries, forced
+
+
+def job(checkpoint):
+    """Return the text of the job and the number of decode points it leaves out."""
+    entries, forced = grids()
+    collect = {
+        name: {"model": V41, "collections": ["dspark_segments"], "grid": grid}
+        for name, grid in entries.items()
+    }
+    # One entry names the directory of the model for all of them.
+    next(iter(collect.values()))["checkpoint"] = checkpoint
+    document = {
+        "schema_version": 3,
+        "description": "DeepSeek V4.1 Flash worker segments of the family grid, "
+        "at TP2 and TP4",
+        "timeout": V41_PASS_SECONDS,
+        "engine_arguments": dict(V41_ENGINE),
+        "collect": collect,
+    }
+    text = yaml.safe_dump(document, sort_keys=False, default_flow_style=None, width=160)
+    return HEAD + text, forced
 
 
 if __name__ == "__main__":
-    gpu, build, checkpoint, out = sys.argv[1:]
-    directory = resolve_perfdb_dir()
-    with use_database(directory):
-        for name, text in plans(Platform(gpu, build), checkpoint, directory).items():
-            Path(out, name).write_text(text, encoding="utf-8")
-            print(name)
+    (given,) = sys.argv[1:]
+    written, left = job(given)
+    sys.stdout.write(written)
+    print(
+        f"decode points with a forced attention variant left out: {left}",
+        file=sys.stderr,
+    )

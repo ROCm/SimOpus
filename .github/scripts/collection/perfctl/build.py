@@ -363,6 +363,9 @@ with closing(sqlite3.connect(path)) as db:
                     # A site would measure such a part and then reject its result.
                     shutil.rmtree(root / "plans")
                     note = "a launch on GPUs would lose the draft model of the bundle"
+                    if "whole" in planned:
+                        # The collect command would refuse the input as one part.
+                        raise InputError(planned["whole"])
         require(parts, "empty plan")
         for spec in parts.values():
             require(

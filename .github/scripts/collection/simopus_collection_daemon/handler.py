@@ -36,6 +36,8 @@ PARAMETERS = {
     "resources",
     "retries",
 }
+# What tells one measurement platform from another, in a request and in a site entry.
+PLATFORM = ("gpu", "framework", "image")
 TEXT = {
     "simopus_ref": r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}",
     "gpu": r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}",
@@ -195,8 +197,8 @@ class Handler:
         )
         return origin
 
-    def conditions(self, given, source):
-        """Explicit input first, then what a plan states, then the Daemon's default."""
+    def planned(self, source):
+        """The platform a complete plan states for itself. A job states none."""
         planned = {}
         if source["kind"] == "plan":
             try:
@@ -211,9 +213,19 @@ class Handler:
                         planned[key] = text(
                             platform[field], TEXT[key], f"invalid {key}"
                         )
+        return planned
+
+    def platform(self, site):
+        """What a site measures with: what its entry states, else the defaults."""
+        entry, defaults = self.sites.settings(site), self.cfg["defaults"]
+        return {key: entry.get(key, defaults.get(key)) for key in PLATFORM}
+
+    def conditions(self, given, planned, site):
+        """Explicit input first, then what a plan states, then what the site measures with."""
+        known = self.platform(site)
         out = {}
         for key in ("gpu", "framework"):
-            value = given.get(key) or planned.get(key) or self.cfg["defaults"].get(key)
+            value = given.get(key) or planned.get(key) or known.get(key)
             require(
                 isinstance(value, str) and value,
                 f"give {key} or configure a default",
@@ -223,14 +235,45 @@ class Handler:
                 f"{key} differs from the plan's own platform",
             )
             out[key] = value
-        if image := given.get("image") or self.cfg["defaults"].get("image"):
+        if image := given.get("image") or known.get("image"):
             out["image"] = image
         return out
+
+    def choices(self, given, planned):
+        """The sites that may take a direct input, the one to try first in front.
+
+        A request that names a site, a node or routes has decided. Otherwise the
+        Daemon decides: the default site comes first and the others follow in the
+        order of the settings, as far as each is set up for the request and
+        measures the GPU that the request or its plan names. The Planner gives
+        the request to the first of them whose GPU and framework can plan it.
+        """
+        default = self.cfg["default_site"]
+        if any(key in given for key in ("site", "node", "routes")):
+            return [given.get("site", default)]
+        wanted = given.get("gpu") or planned.get("gpu")
+        found, unable = [], None
+        for site in dict.fromkeys([default, *self.cfg["sites"]]):
+            try:
+                self.capable(site, True, bool(given.get("resources")))
+            except ValueError as error:
+                unable = unable or error
+                continue
+            # A site whose entry names no GPU checks the GPU by itself.
+            if wanted is None or self.sites.settings(site).get("gpu") in (None, wanted):
+                found.append(site)
+        if not found:
+            raise unable or ValueError(f"no site measures {wanted}")
+        return found
 
     def pin(self, given, source, origin):
         cfg = self.cfg
         profile = source["name"] if source["kind"] == "profile" else None
-        site = given.get("site", cfg["default_site"])
+        planned = self.planned(source)
+        sites = [given.get("site", cfg["default_site"])]
+        if profile is None:
+            sites = self.choices(given, planned)
+        site = sites[0]
         node = given.get("node", "")
         policy, _ = self.target(profile, site, node)
         routes = {**policy.get("routes", {}), **given.get("routes", {})}
@@ -261,10 +304,28 @@ class Handler:
                 digest=hashlib.sha256(data).hexdigest(),
                 size=len(data),
             )
-            resolved["conditions"] = self.conditions(given, source)
+            resolved["conditions"] = self.conditions(given, planned, site)
             resolved["recipe"] = direct_recipe(
                 dict(input=resolved["input"], options=resolved["conditions"])
             )
+            # The other sites, for the Planner to turn to when what this one
+            # measures with cannot plan the input. The same conditions plan the same.
+            tried, others = [resolved["conditions"]], []
+            for other in sites[1:]:
+                try:
+                    conditions = self.conditions(given, planned, other)
+                except ValueError:
+                    continue
+                if conditions not in tried:
+                    tried.append(conditions)
+                    recipe = direct_recipe(
+                        dict(input=resolved["input"], options=conditions)
+                    )
+                    others.append(
+                        dict(site=other, conditions=conditions, recipe=recipe)
+                    )
+            if others:
+                resolved["alternatives"] = others
         if origin:
             resolved["origin"] = origin
         build = "recipe" in resolved

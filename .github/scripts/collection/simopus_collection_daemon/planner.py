@@ -161,8 +161,19 @@ class Planner:
                 self.store.save_request(dict(request, detail=reason))
             return False
         except Invalid as invalid:
+            refused = [*resolved.get("refused", []), f"{resolved['site']}: {invalid}"]
+            if others := resolved.get("alternatives"):
+                # What this site measures with cannot plan the input. The request
+                # named no site, so the next one may take it with its own.
+                chosen, *rest = others
+                moved = dict(resolved, refused=refused, alternatives=rest) | chosen
+                note = f"site {resolved['site']} cannot plan this input, trying site {chosen['site']}"
+                return self.plan(
+                    self.store.save_request(dict(request, resolved=moved, detail=note))
+                )
+            detail = str(invalid) if len(refused) == 1 else "; ".join(refused)
             self.store.save_request(
-                dict(request, status="NEEDS_ATTENTION", detail=str(invalid)[:2000])
+                dict(request, status="NEEDS_ATTENTION", detail=detail[:2000])
             )
             return True
         resolved = dict(resolved)

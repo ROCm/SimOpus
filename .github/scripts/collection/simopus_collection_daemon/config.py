@@ -57,6 +57,11 @@ def load(path):
         )
         if "max_in_flight" in site:
             positive(site["max_in_flight"], "invalid max_in_flight")
+        for key in ("framework", "image"):
+            require(
+                key not in site or (isinstance(site[key], str) and site[key]),
+                f"invalid site {key}",
+            )
         if "interval" in site:
             positive(site["interval"], "invalid site interval", kinds=(int, float))
         if "nodes" in site:
@@ -179,7 +184,8 @@ class Sites:
 
     def client(self, alias):
         settings = dict(self.settings(alias))
-        for key in ("features", "max_in_flight", "interval"):
+        # What only the Daemon reads of an entry.
+        for key in ("features", "max_in_flight", "interval", "framework", "image"):
             settings.pop(key, None)
         return Client(settings)
 

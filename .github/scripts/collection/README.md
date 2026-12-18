@@ -65,13 +65,13 @@ entry either contains the local site's settings or selects an SSH gateway.
 | `data` | `/var/lib/simopus-collection-daemon` | Persistent scheduler database, bundles, results and backups |
 | `socket` | `/run/simopus-collection-daemon/daemon.sock` | Private Unix socket |
 | `source`, `source_id` | Required | Git source URL and stable identifier recorded with the revision |
-| `sites`, `default_site` | Required | Map of site aliases to entries and the alias for requests without a site |
+| `sites`, `default_site` | Required | Map of site aliases to entries and the alias of the site a request without a site is offered to first |
 | `profiles` | No daemon allowlist | Map of approved profile names to placement and recipe policies |
 | `profiles.*.sites` | All sites | Sites permitted for a profile |
 | `profiles.*.routes` | Empty | Task-to-site map, overridden by explicit request routes |
 | `profiles.*.recipe` | Preinstalled bundle | Recipe digest from `site recipe` for an isolated build |
 | `defaults` | Empty except retries | Fallbacks for requests |
-| `defaults.gpu`, `defaults.framework`, `defaults.image` | Unset | Direct input conditions when absent from the request or plan. Sites require an approved image |
+| `defaults.gpu`, `defaults.framework`, `defaults.image` | Unset | Direct input conditions when absent from the request, the plan and the entry of the site. Sites require an approved image |
 | `defaults.retries` | 1 | Automatic retries per task, from 0 to 5 |
 | `interval` | 30 seconds | Time between daemon rounds unless woken earlier |
 | `backup` | Enabled | Automatic scheduler database copies under the data directory |
@@ -91,7 +91,8 @@ entry either contains the local site's settings or selects an SSH gateway.
 | `gateway` | `perfctl-site` | Only command the SSH key should accept |
 | `transfer_timeout` | 300 seconds | SSH bundle upload or result download timeout |
 | `nodes` | No named placement | Permitted explicit node requests. Match the site's list |
-| `gpu` | Site's own setting | GPU model the site measures. An SSH entry can state it too. The daemon then refuses to move a task to a site of another model |
+| `gpu` | Site's own setting | GPU model the site measures. An SSH entry can state it too. The daemon then keeps requests and tasks for another model away from the site |
+| `framework`, `image` | `defaults` | Framework version and container image the site measures with. A direct input takes them, and the `gpu`, where the request and the plan name none. State all three for a site that measures another GPU model than `defaults` name |
 | `features` | Empty | List of supported request features |
 | `direct`, `resources` | Disabled | Feature names for submitted configs or plans and batch resource overrides |
 | `max_in_flight` | Unlimited | Maximum active attempts at this site |
@@ -291,16 +292,31 @@ The daemon divides a submitted job or plan into tasks that can be measured
 apart, and its sites measure as many of them side by side as they hold
 GPUs for. Each start of a measured target is a task: an operator sweep,
 the rank group of each size of a collective, an Engine. The run points of
-one Engine are divided once more, by the length of their cached prefix.
-An Engine serves the points behind one prefix from the same cache. The
-points behind another prefix start from a cache of their own just as
-well, on an Engine of their own, which loads the weights on other GPUs.
+an Engine Collection are divided once more, by their tensor-parallel size
+and by the length of their cached prefix. One Engine has one size: a job
+of two sizes is measured as tasks only, and the Engine of each task has
+the size of its run points. An Engine serves the points behind one prefix
+from the same cache. The points behind another prefix start from a cache
+of their own just as well, on an Engine of their own, which loads the
+weights on other GPUs.
 
 The division is checked against the whole: the tasks together list and
-measure exactly what the input does, each under the same launch. An input
-that fails the check is one task. The daemon merges the PerfDBs of all
+measure exactly what the input does, each under the same launch apart
+from the size of its Engine. An input that fails the check is one task. The daemon merges the PerfDBs of all
 tasks into the one it delivers. Set `max_in_flight` of a site entry to
 bound how many attempts the site holds at a time.
+
+A request that names a site, a node or routes is measured there. Any other
+direct input is offered to the default site first and then to the other
+sites in the order of the settings, as far as they are set up for it and
+measure the GPU model that the request or its plan names. Each site is
+asked with what it measures with: the `gpu`, `framework` and `image` of
+its entry. The first of them for which the pinned SimOpus plans the input
+takes the request and all its tasks, so a model that the GPU of the
+default site does not support is collected at the site that supports it.
+When no site can plan the input, the request waits for a person and says
+what each site refused. Within a site, the scheduler of the site chooses
+the nodes and the GPUs of each task.
 
 ## Sites
 
@@ -323,7 +339,7 @@ Afterwards the tasks wait for the same site until `resume`. With
 `--to OTHER` they move to another site instead, together with the tasks
 that only waited for the aborted site. A task stays where its profile,
 its request features or the stated GPU model do not allow the other
-site. The daemon never chooses another site by itself.
+site. The daemon never moves a task to another site by itself.
 
 ## Collecting through `simopus collector --run`
 
@@ -380,16 +396,17 @@ SimOpus depends on. With a daemon it needs no GPU and no framework.
 `collect-cancel.yml` cancels a request or a named task and attempt. Both
 invoke the installed client.
 
-`collect-gemm.yml` and `collect-deepseek-v41-flash.yml` collect the files
-of `jobs/` through `collect.yml`. The model workflow collects the grid of
-the family as two complete plans, one for each tensor-parallel size,
-which `jobs/deepseek_v41_flash.py` writes. A complete plan belongs to one
-GPU model and one framework build, so the workflow names both with the
-image of that build, and takes the site that has the GPU as its input.
-The plans name the checkpoint as the collecting machine shows it, a
-snapshot below `/models/hub`. Mount the root of the Hugging Face cache
-that holds the snapshot there, with `model_mounts` where a daemon
-collects.
+`collect-gemm.yml` and `collect-deepseek-v41-flash.yml` each call
+`collect.yml` once and pass it nothing but a job file of `jobs/`. Into
+which tasks the job is divided, and which site measures them with which
+framework and image, is the daemon's decision. The model workflow
+collects the grid of the family at TP2 and TP4 as one job, which
+`jobs/deepseek_v41_flash.py` writes from the scan points of the family.
+The collect command itself takes a job of one Engine size, so this job
+needs a daemon. The job names the checkpoint as the collecting machine
+shows it, a snapshot below `/models/hub`. Mount the root of the Hugging
+Face cache that holds the snapshot there, with `model_mounts` where a
+daemon collects.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
@@ -401,8 +418,8 @@ workflows, and restrict access to all of them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SIMOPUS_COLLECTION_SOCKET` | Daemon socket default | Client socket, overridden by `--socket`. Its presence makes `simopus collector --run` ask the daemon |
-| `SIMOPUS_COLLECTION_SITE` | Daemon default site | Site of a `collector-run` request |
-| `SIMOPUS_COLLECTION_GPU`, `SIMOPUS_COLLECTION_FRAMEWORK`, `SIMOPUS_COLLECTION_IMAGE` | Daemon defaults | Measurement conditions of a `collector-run` request |
+| `SIMOPUS_COLLECTION_SITE` | The daemon chooses | Site of a `collector-run` request |
+| `SIMOPUS_COLLECTION_GPU`, `SIMOPUS_COLLECTION_FRAMEWORK`, `SIMOPUS_COLLECTION_IMAGE` | Those of the site | Measurement conditions of a `collector-run` request |
 | `SIMOPUS_COLLECTION_CPUS`, `SIMOPUS_COLLECTION_MEM`, `SIMOPUS_COLLECTION_MINUTES` | Site settings | Resource overrides of a `collector-run` request |
 | `SIMOPUS_COLLECTION_RETRIES` | Daemon default | Automatic retries of a `collector-run` request |
 | `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |

@@ -248,33 +248,48 @@ def launches(routed):
     """List what can be measured apart, in plan order: work, unit, run points.
 
     The collect command executes each group of Task.starts() as a unit of its own.
-    A start of an Engine is divided once more, by cached prefix.
+    A start of an Engine is divided once more, by its size and by cached prefix.
     """
     return [
         (index, unit, group)
         for index, (_, units) in enumerate(routed)
         for unit in units
         for points in unit.collection.task.starts(unit.points)
-        for group in prefix_groups(unit, points)
+        for group in engine_groups(unit, points)
     ]
 
 
-def prefix_groups(unit, points):
-    """Divide the run points of one Engine start by the length of their cached prefix.
+# What tells the Engines of one Collection apart, as the run points name it.
+ENGINE_AXES = ("tp_size", "prefix_len")
 
-    An Engine serves its run points one after the other, shortest prefix first, and
-    a request keeps its cache from point to point. Points behind the same prefix
-    belong together. Points behind another prefix start from a cache of their own
-    just as well, on an Engine of their own: the groups can run side by side.
+
+def engine_axes(point):
+    """Return the tensor-parallel size and the cached prefix of a run point."""
+    return tuple(point.inputs.get(axis) for axis in ENGINE_AXES)
+
+
+def engine_groups(unit, points):
+    """Divide the run points of one Engine start by its size and their cached prefix.
+
+    One Engine has one tensor-parallel size: the collect command refuses run
+    points of two sizes, so a job of both is measured as parts or not at all, and
+    each part names the size of its Engine. An Engine serves its run points one
+    after the other, shortest prefix first, and a request keeps its cache from
+    point to point. Points behind the same prefix belong together. Points behind
+    another prefix start from a cache of their own just as well, on an Engine of
+    their own: the groups can run side by side.
     """
     if unit.collection.task.kind != "engine" or not all(
-        type(point.inputs.get("prefix_len")) is int for point in points
+        value is None or type(value) is int
+        for point in points
+        for value in engine_axes(point)
     ):
         return [points]
     groups = {}
     for point in points:
-        groups.setdefault(point.inputs["prefix_len"], []).append(point)
-    return [groups[prefix] for prefix in sorted(groups)]
+        groups.setdefault(engine_axes(point), []).append(point)
+    order = sorted(groups, key=lambda axes: [-1 if v is None else v for v in axes])
+    return [groups[axes] for axes in order]
 
 
 def started(routed):
@@ -408,7 +423,7 @@ def launch_parts(plan, routed, directory):
     found = launches(routed)
     if len(found) < 2:
         return {}
-    # A split must not accept a job that upstream refuses as a whole.
+    # A split must not accept a launch parameter that upstream refuses as a whole.
     _check_launch(plan, routed)
     chosen = assign(plan, routed, found)
     expected = started(routed)
@@ -423,10 +438,20 @@ def launch_parts(plan, routed, directory):
         )
         # Valid as a controller part name: no "/", and no dot to end on or repeat.
         label = re.sub("[^a-zA-Z0-9_-]+", "-", unit.label)
-        if len(prefix_groups(unit, unit.points)) > 1:
-            label = f"prefix-{points[0].inputs['prefix_len']}-{label}"
-        key = f"{position:0{width}d}-{label}"[:80]
         launch = part_launch(plan.launch, defaults, unit.collection.task)
+        groups = engine_groups(unit, unit.points)
+        if len(groups) > 1:
+            # A part is named after what tells its Engine from the others of the unit.
+            size, prefix = engine_axes(points[0])
+            sizes, prefixes = zip(*(engine_axes(group[0]) for group in groups))
+            if prefix is not None and len(set(prefixes)) > 1:
+                label = f"prefix-{prefix}-{label}"
+            if size is not None and len(set(sizes)) > 1:
+                label = f"tp{size}-{label}"
+                # One Engine cannot have two sizes. This one has that of its points.
+                engine = {**launch["engine_arguments"], "tp_size": size}
+                launch = {**launch, "engine_arguments": engine}
+        key = f"{position:0{width}d}-{label}"[:80]
         text = json.dumps(
             part_plan(plan, plan.works[index], chosen[position], launch, key).to_dict()
         )
@@ -459,23 +484,29 @@ def inspect_input(kind, platform, argument, draft=None):
     """Plan one input: family, config or plan, or split-config or split-plan.
 
     A split kind asks for one part for all that can be measured apart: each start
-    of a measured target, and each cached prefix of an Engine start. Its answer
-    adds "parts" with their devices and run points, or says under "split" why an
-    input that could be divided stays whole.
+    of a measured target, and each size and cached prefix of an Engine start. Its
+    answer adds "parts" with their devices and run points, or says under "split"
+    why an input that could be divided stays whole. Under "whole" it says why an
+    input can only be measured as its parts.
     """
     directory = resolve_perfdb_dir()
     with use_database(directory):
         if kind == "family":
             return family_parts(platform, argument, directory, draft)
         split = kind.startswith("split-")
+        whole = None
         try:
             plan, routed = read_input(
                 kind.removeprefix("split-"), platform, Path(argument), directory
             )
-            result = {
-                "gpus": measurement_devices(plan, routed),
-                "launch": plan.launch,
-            }
+            try:
+                gpus = measurement_devices(plan, routed)
+            except ValueError as error:
+                # Engines of two sizes are no single part. Their parts may be.
+                if not split:
+                    raise
+                gpus, whole = None, reason(error)
+            result = {"gpus": gpus, "launch": plan.launch}
         except Exception as error:
             # A value of the wrong type and upstream's own refusals, such as an
             # unsupported quantization, are verdicts on the input as well.
@@ -488,8 +519,16 @@ def inspect_input(kind, platform, argument, draft=None):
             parts = launch_parts(plan, routed, directory)
         except Exception as error:
             # Splitting is optional and runs code of whichever revision is pinned.
-            # Whatever fails here, the whole input is still a valid single part.
+            # Whatever fails here, an input that is valid whole is a single part.
+            if whole is not None:
+                raise InvalidInput(whole) from error
             return {**result, "split": reason(error)}
+        if whole is not None:
+            if not parts:
+                raise InvalidInput(whole)
+            # Only the parts can be measured: the builder must keep them.
+            result["whole"] = whole
+            result["gpus"] = max(spec["gpus"] for _, spec in parts.values())
         if parts:
             output = directory / "plans"
             output.mkdir()
