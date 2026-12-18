@@ -1,0 +1,18 @@
+# Validation branch only. Collects a small DeepSeek V4.1 Flash job, which the
+# Daemon divides into one task for each of its two cached prefixes.
+name: Collection validation of a model
+on:
+  push:
+    branches: [ci/collection-daemon-live]
+    paths: [.github/workflows/collect-flash-live.yml]
+permissions:
+  contents: read
+jobs:
+  measure:
+    uses: ./.github/workflows/collect.yml
+    with:
+      config: .github/scripts/collection/flash-smoke.yaml
+      site: cluster
+      gpu: mi355x
+      framework: 0.5.22.dev20261029+g1ab008f5b0
+      image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
