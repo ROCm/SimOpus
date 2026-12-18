@@ -30,7 +30,16 @@ def run(args: argparse.Namespace) -> int:
     A command that finds SIGINT ignored leaves it ignored: one that a script started in
     the background is not meant by Ctrl-C in the terminal of the script. When the
     command returns, however it ends, the two signals are handled as it found them.
+
+    Where a Collection Daemon serves the machine, the Daemon collects the job and the
+    command only waits for its result (:mod:`simopus.cli.collector.daemon`).
     """
+    from simopus.cli.collector import daemon
+
+    handed = daemon.hand_over(list(args.options))
+    if handed is not None:
+        return handed
+
     from simopus.cli.collector.jobs import workflow
 
     interrupt = signal.getsignal(signal.SIGINT)

@@ -15,6 +15,7 @@ the module the variable belongs to:
 | `PERFDB` | [PerfDB](#perfdb) |
 | `ESTIMATOR` | [Estimator](#estimator), with the model configurations |
 | `IMAGE` | [The build of the SimOpus image](#image), `docker/` |
+| `COLLECTION` | [The Collection Daemon](#collection-daemon), `.github/scripts/collection/` |
 
 The [directories](#directories) that every module shares belong to no module, and are
 named `SIMOPUS_<NAME>_DIR`.
@@ -59,6 +60,16 @@ initialized seed has no measured runs.
 | --- | --- | --- |
 | `SIMOPUS_IMAGE_SOURCE_COMMIT` | `docker/build_image.py` passes the full Git commit ID from `git rev-parse HEAD`. The wheel records it as `source_revision` and uses its first eight characters in the development [package version](../../user/reference/cli.md#version). Collection records the full ID in `invocation.source_revision`. | A direct Docker build that omits this argument records no commit. |
 | `SIMOPUS_IMAGE_WHEELS` | An argument of `docker/Dockerfile.inferencex`: the image that holds the `simopus` wheel in `/dist`, which [the InferenceX image](../../../docker/README.md#the-inferencex-image) installs. `docker/build_image.py --runtime inferencex` builds the stage `wheel` of `docker/Dockerfile` under the name `<tag>-wheel` and passes that name. | None: the Dockerfile requires the argument. |
+
+## Collection Daemon
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `SIMOPUS_COLLECTION_SOCKET` | The Unix socket of the Collection Daemon that serves this machine. With it, `simopus collector --run` gives its collection to the Daemon ([collection through a Collection Daemon](../../user/reference/cli.md#collection-through-a-collection-daemon)) | Unset: the command collects on this machine |
+
+The Daemon, its client and its workflows read further `SIMOPUS_COLLECTION_*`
+variables. [The Daemon's reference](../../../.github/scripts/collection/README.md#workflows-and-environment)
+lists them.
 
 ## Retired names
 

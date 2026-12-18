@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS attempts (
     created TEXT NOT NULL,
     updated TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS paused_sites (
+    site TEXT PRIMARY KEY,
+    since TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS attempts_by_status ON attempts(status);
 CREATE INDEX IF NOT EXISTS attempts_by_task ON attempts(task_id);
@@ -362,9 +366,20 @@ class SchedulerStore:
 
     # -- attempts ---------------------------------------------------------
 
+    def open_site(self, db, site):
+        """Fail a decision to give a site work if the site was paused meanwhile.
+
+        A pause changes no row of a request. Asking in the transaction of the
+        decision puts the two in one order: the pause came first and stops it,
+        or the decision was made before the site was paused.
+        """
+        if db.execute("SELECT 1 FROM paused_sites WHERE site=?", (site,)).fetchone():
+            raise Conflict(f"site {site} is paused")
+
     def create_attempt(self, task, intent):
         """Record the complete intent before any site hears about it."""
         with self.write() as db:
+            self.open_site(db, intent["site"])
             self.insert(
                 db,
                 "attempts",
@@ -403,13 +418,16 @@ class SchedulerStore:
         )
         return [record("attempts", row) for row in rows]
 
-    def update_attempt(self, attempt, task=None, request=None):
+    def update_attempt(self, attempt, task=None, request=None, sending=False):
         """Write an attempt, and its task when the task follows it, atomically.
 
         With `request`, the write also requires that the request still has the
-        status the caller decided on. A cancellation in between wins.
+        status the caller decided on. A cancellation in between wins. With
+        `sending`, it requires that the attempt's site is not paused.
         """
         with self.write() as db:
+            if sending:
+                self.open_site(db, attempt["site"])
             if request is not None:
                 status = db.execute(
                     "SELECT status FROM requests WHERE request_id=?", (request["id"],)
@@ -472,6 +490,25 @@ class SchedulerStore:
                 (now(), request_id),
             )
             return self.one("requests", request_id)
+
+    # -- sites ------------------------------------------------------------
+
+    def pause_site(self, site):
+        """Stop giving a site new work. Pausing a paused site changes nothing."""
+        with self.write() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO paused_sites (site,since) VALUES (?,?)",
+                (name(site), now()),
+            )
+
+    def resume_site(self, site):
+        with self.write() as db:
+            db.execute("DELETE FROM paused_sites WHERE site=?", (site,))
+
+    def paused_sites(self):
+        """Each paused site and when it was paused. A restart keeps them paused."""
+        rows = self.connection().execute("SELECT site,since FROM paused_sites")
+        return {row["site"]: row["since"] for row in rows}
 
     # -- maintenance ------------------------------------------------------
 

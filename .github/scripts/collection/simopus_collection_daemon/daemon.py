@@ -213,6 +213,14 @@ class Daemon:
             return handler.cancel(
                 request, message.get("task"), message.get("attempt")
             ), None
+        if op == "sites":
+            return handler.site_list(), None
+        if op == "pause":
+            return handler.pause(message.get("site")), None
+        if op == "resume":
+            return handler.resume(message.get("site")), None
+        if op == "abort":
+            return handler.abort(message.get("site"), message.get("to")), None
         raise ValueError("unknown operation")
 
     def serve(self):

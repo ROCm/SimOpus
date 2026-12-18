@@ -19,6 +19,7 @@ from perfctl.delivery import INPUT_SUFFIXES, direct_recipe
 from perfctl.revision import resolve
 
 from .state import alerting
+from .store import IN_FLIGHT, Conflict
 
 MAX_INPUT = 8 << 20
 PARAMETERS = {
@@ -170,6 +171,13 @@ class Handler:
         """A move is judged by today's settings, so a site added later can take it."""
         self.target(resolved.get("profile"), site, node)
         self.capable(site, "profile" not in resolved, bool(resolved.get("resources")))
+        # Where the Daemon knows what a site measures, a task does not move to
+        # another GPU model. A site whose entry does not say checks by itself.
+        gpu = self.sites.settings(site).get("gpu")
+        require(
+            gpu is None or resolved.get("gpu") in (None, gpu),
+            f"site {site} measures {gpu}, the request needs {resolved.get('gpu')}",
+        )
 
     def origin(self, origin):
         if origin is None:
@@ -319,6 +327,7 @@ class Handler:
         request = self.store.get_request(name(request_id))
         require(request, "unknown request")
         resolved = request["resolved"]
+        paused = self.store.paused_sites()
         tasks = []
         for task, attempts in self.rows(request):
             last = attempts[-1] if attempts else None
@@ -355,6 +364,14 @@ class Handler:
             bundle=resolved.get("bundle"),
             counts=dict(Counter(task["status"] for task in tasks)),
             alerts=sum(task["alert"] for task in tasks),
+            # Queued tasks do not start while their site is paused.
+            paused=sorted(
+                {
+                    task["site"]
+                    for task in tasks
+                    if task["status"] == "PENDING" and task["site"] in paused
+                }
+            ),
             tasks=tasks,
             delivery=request["delivery"],
             files=(request["manifest"] or {}).get("files", []),
@@ -553,8 +570,13 @@ class Handler:
         last = self.store.latest_attempt(task["id"])
         require(last and last["id"] == previous, "no matching active receipt")
         if last["flags"].get("cancel_requested"):
-            # Asked before, or the job is already being cancelled for a move.
-            # Either way the task must not start again somewhere else.
+            # Asked before, or the job is already being cancelled for a move or
+            # because its site was aborted. Either way the task must not start
+            # again somewhere else.
+            if last["flags"].pop("requeue", None):
+                last = self.store.update_attempt(last)
+            # The main loop may have queued the task again since it was read.
+            task = self.store.get_task(task["id"])
             if task["reroute"] or task["status"] == "PENDING":
                 # The move, or the replacement it already queued, stops here.
                 waiting = task["status"] == "PENDING"
@@ -575,3 +597,139 @@ class Handler:
         self.store.update_attempt(last, dict(task, reroute=None))
         self.wake()
         return self.status(request_id)
+
+    # -- sites ------------------------------------------------------------
+
+    def site(self, alias):
+        require(isinstance(alias, str) and alias in self.cfg["sites"], "unknown site")
+        return alias
+
+    def bound(self, task):
+        """The site a queued task goes to next."""
+        resolved = self.store.get_request(task["request"])["resolved"]
+        return task["reroute"] or task["site"] or resolved["site"]
+
+    def site_list(self):
+        """Every configured site: whether it takes new work, and what it holds."""
+        paused = self.store.paused_sites()
+        queued = Counter(self.bound(task) for task in self.store.pending_tasks())
+        return {
+            "sites": [
+                dict(
+                    site=alias,
+                    paused=alias in paused,
+                    since=paused.get(alias),
+                    in_flight=self.store.in_flight(alias),
+                    limit=settings.get("max_in_flight"),
+                    queued=queued[alias],
+                )
+                for alias, settings in self.cfg["sites"].items()
+            ]
+        }
+
+    def pause(self, alias):
+        """Give the site no new work. What it already holds runs to its end."""
+        self.store.pause_site(self.site(alias))
+        self.wake()
+        return self.site_list()
+
+    def resume(self, alias):
+        require(
+            isinstance(alias, str)
+            and (alias in self.cfg["sites"] or alias in self.store.paused_sites()),
+            "unknown site",
+        )
+        self.store.resume_site(alias)
+        self.wake()
+        return self.site_list()
+
+    def fits(self, resolved, site):
+        try:
+            self.movable(resolved, site)
+        except ValueError:
+            return False
+        return True
+
+    def stop(self, ident, to):
+        """Ask for the end of one attempt and say where its task goes afterwards."""
+        for _ in range(8):
+            attempt = self.store.get_attempt(ident)
+            task = self.store.get_task(attempt["task"])
+            request = self.store.get_request(task["request"])
+            entry = dict(request=request["id"], task=task["name"], attempt=ident)
+            if attempt["status"] in ("STAGED", "SEALED"):
+                # The measurement is done. Only its result is still collected.
+                return entry | {"action": "kept"}
+            if attempt["status"] not in IN_FLIGHT or request["status"] == "CANCELLED":
+                return entry | {"action": "ended"}
+            flags = attempt["flags"]
+            target = task["reroute"]
+            if flags.get("cancel_requested") and not (flags.get("requeue") or target):
+                # An operator cancelled this attempt by itself before. Its task
+                # still waits for that person and does not start again.
+                return entry | {"action": "cancelled"}
+            if to is not None and self.fits(request["resolved"], to):
+                target = to
+            entry |= {"action": "stopping", "next": target or attempt["site"]}
+            if "sent" in flags or flags.get("claimed") or attempt["job"]:
+                # The site may hold it. Only the site's word ends it.
+                flags["cancel_requested"] = True
+                if target is None:
+                    flags["requeue"] = True
+            elif target == task["reroute"]:
+                # It never left the Daemon. The pause takes it back, and it
+                # cannot be cancelled by itself, so it needs no mark.
+                return entry
+            try:
+                self.store.update_attempt(attempt, dict(task, reroute=target))
+            except Conflict:
+                # The main loop moved the attempt on meanwhile. Decide again.
+                continue
+            return entry
+        raise Conflict(f"attempts {ident} kept changing")
+
+    def send(self, ident, site, to):
+        """Give a queued task that waits for an aborted site its new site."""
+        for _ in range(8):
+            task = self.store.get_task(ident)
+            request = self.store.get_request(task["request"])
+            if (
+                task["status"] != "PENDING"
+                or self.bound(task) != site
+                or not self.fits(request["resolved"], to)
+            ):
+                return None
+            try:
+                self.store.save_task(dict(task, reroute=to))
+            except Conflict:
+                continue
+            return dict(request=request["id"], task=task["name"])
+        raise Conflict(f"tasks {ident} kept changing")
+
+    def abort(self, alias, to=None):
+        """Stop everything a site holds and queue those tasks again.
+
+        The site is paused first, so nothing goes back to it. An attempt ends
+        only on the site's own word. Its task then waits in the queue, without
+        spending a retry: for the same site, or for `to` where the request may
+        run there. Repeating the command changes nothing, and finishes an
+        abort that was interrupted.
+        """
+        site = self.site(alias)
+        if to is not None:
+            require(self.site(to) != site, "name another site to move the tasks to")
+        self.store.pause_site(site)
+        attempts = [
+            self.stop(attempt["id"], to)
+            for attempt in self.store.open_attempts()
+            if attempt["site"] == site
+        ]
+        moved = []
+        if to is not None:
+            # Tasks that only waited for this site go with the others. The
+            # site is paused, so no task can leave the queue for it meanwhile.
+            for task in self.store.pending_tasks():
+                if entry := self.send(task["id"], site, to):
+                    moved.append(entry)
+        self.wake()
+        return dict(site=site, to=to, attempts=attempts, moved=moved) | self.site_list()

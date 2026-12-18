@@ -21,7 +21,8 @@ defaults:
     shell: bash
 jobs:
   cancel:
-    runs-on: [collect-short]
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
     timeout-minutes: 10
     steps:
       - name: Cancel the request or one attempt

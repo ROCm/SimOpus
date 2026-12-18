@@ -14,7 +14,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from contextlib import closing, contextmanager, suppress
@@ -97,13 +96,6 @@ if fault == "damaged":
     merged = merged[:-1] + b"?"
 sys.stdout.buffer.write(json.dumps({"manifest": answer}).encode() + b"\\n" + merged)
 """
-
-
-@pytest.fixture
-def sock():
-    """A path short enough for a Unix socket, whatever the test is called."""
-    with tempfile.TemporaryDirectory(prefix="scd-") as folder:
-        yield str(Path(folder) / "daemon.sock")
 
 
 @pytest.fixture

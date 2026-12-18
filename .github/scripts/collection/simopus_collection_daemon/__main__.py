@@ -117,6 +117,25 @@ def parser():
     cancel.add_argument("request")
     cancel.add_argument("--task")
     cancel.add_argument("--attempt")
+    sites = sub.add_parser("sites", help="the sites and whether they take new work")
+    sites.add_argument("--json", action="store_true")
+    pause = sub.add_parser("pause", help="give a site no new work")
+    pause.add_argument("site")
+    resume = sub.add_parser("resume", help="give a paused site new work again")
+    resume.add_argument("site")
+    abort = sub.add_parser(
+        "abort", help="stop what a site holds and queue those tasks again"
+    )
+    abort.add_argument("site")
+    abort.add_argument("--to", help="site that takes the tasks that may run there")
+    handed = sub.add_parser(
+        "collector-run",
+        help="collect what a `simopus collector --run` command asks for",
+    )
+    handed.add_argument("--revision", help="full commit of the SimOpus code that asks")
+    handed.add_argument("--grace", type=float, default=30)
+    handed.add_argument("--interval", type=float, default=30)
+    handed.add_argument("options", nargs="*", help="after `--`, the command's options")
     return top
 
 
@@ -186,6 +205,25 @@ def run(args):
         if code == client.READY:
             show(client.fetch(sock, request, args["output"]))
         return code
+    if command == "collector-run":
+        return client.collector_run(
+            sock,
+            args["options"],
+            args["revision"],
+            grace=args["grace"],
+            interval=args["interval"],
+        )
+    if command == "sites":
+        answer = ask("sites")
+        show(answer) if args["json"] else print(client.site_table(answer))
+        return 0
+    if command in ("pause", "resume"):
+        print(client.site_table(ask(command, site=args["site"])))
+        return 0
+    if command == "abort":
+        answer = ask("abort", site=args["site"], to=args["to"])
+        print(client.aborted(answer) + "\n\n" + client.site_table(answer))
+        return 0
     if command == "status":
         answer = ask("status")
         if args["json"] or request is None:
