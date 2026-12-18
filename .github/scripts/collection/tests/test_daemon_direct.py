@@ -362,12 +362,11 @@ def test_job_of_two_engine_sizes_goes_to_the_site_whose_gpu_plans_it(direct, tmp
     status = daemon.handler.status("sizes")
     assert (status["status"], status["site"]) == ("ACTIVE", "other"), status
     label = "deepseek-v4-1-flash-dspark_segments"
-    # An Engine for each size and cached prefix, each a site job of its own.
+    # An Engine for each size, each a site job of its own. The two cached
+    # prefixes of a size are asked of one Engine.
     assert {task["task"]: task["gpus"] for task in status["tasks"]} == {
-        f"00-tp2-prefix-0-{label}": 2,
-        f"01-tp2-prefix-4096-{label}": 2,
-        f"02-tp4-prefix-0-{label}": 4,
-        f"03-tp4-prefix-4096-{label}": 4,
+        f"00-tp2-{label}": 2,
+        f"01-tp4-{label}": 4,
     }
     assert {(task["site"], task["status"]) for task in status["tasks"]} == {
         ("other", "QUEUED")

@@ -108,29 +108,9 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
 JOBS = Path(__file__).parents[1] / "jobs"
 FLASH = JOBS / "deepseek-v41-flash.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
-# The run points of the job behind each cached prefix, at TP2 and at TP4.
-PREFIXES = {
-    0: (89, 78),
-    2048: (4, 4),
-    4096: (60, 54),
-    14196: (15, 12),
-    16384: (60, 54),
-    32768: (15, 12),
-    40000: (4, 4),
-    65536: (74, 66),
-    100000: (4, 4),
-    131072: (60, 54),
-    200000: (4, 4),
-    262144: (72, 64),
-    266240: (15, 12),
-    393216: (48, 42),
-    524288: (48, 42),
-    786432: (43, 42),
-    1015808: (42, 42),
-}
 
 
-def test_job_of_the_repository_is_divided_by_size_and_cached_prefix(tmp_path):
+def test_job_of_the_repository_is_one_task_for_each_engine_size(tmp_path):
     """One job of both Engine sizes, which names a snapshot no build host holds."""
     import yaml
 
@@ -138,17 +118,12 @@ def test_job_of_the_repository_is_divided_by_size_and_cached_prefix(tmp_path):
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=FLASH, image=image, split=True)
     meta = inspect_bundle(root)
-    expected = [
-        (f"tp{size}-prefix-{prefix}-{LABEL}", size, points[column])
-        for column, size in enumerate((2, 4))
-        for prefix, points in PREFIXES.items()
-    ]
-    assert built["parts"] == [
-        f"{position:02d}-{key}" for position, (key, _, _) in enumerate(expected)
-    ]
-    assert sum(points for _, _, points in expected) == 1247
+    # An Engine of two GPUs and one of four: each loads the model once and takes
+    # every run point of its size, whatever prefix its requests have cached.
+    expected = {f"00-tp2-{LABEL}": (2, 657), f"01-tp4-{LABEL}": (4, 590)}
+    assert built["parts"] == list(expected)
     job = yaml.safe_load(FLASH.read_text())
-    for key, (_, size, points) in zip(built["parts"], expected, strict=True):
+    for key, (size, points) in expected.items():
         spec = meta["parts"][key]
         assert (spec["gpus"], spec["points"], spec["kind"]) == (size, points, "plan")
         # A part is a complete plan of the same launch, for an Engine of its size.
@@ -194,8 +169,8 @@ def test_job_of_the_repository_is_what_the_family_gives(tmp_path):
     assert "left out: 54" in result.stderr
 
 
-def test_job_of_two_prefixes_is_measured_on_two_engines(tmp_path, checkpoint):
-    config = tmp_path / "flash.json"
+def flash_job(path, checkpoint, sizes, **job):
+    """A job of prefill forwards behind two cached prefixes and of a decode step."""
     entry = {
         "model": "deepseek-ai/DeepSeek-V4.1-Flash",
         "collections": ["dspark_segments"],
@@ -204,64 +179,57 @@ def test_job_of_two_prefixes_is_measured_on_two_engines(tmp_path, checkpoint):
             "prefill_prefix_len": [0, 4096],
             "prefill_extend_len": [256],
             "decode_prefix_len": [4352],
-            "tp_size": [2],
+            "tp_size": sizes,
         },
         "checkpoint": checkpoint,
     }
-    config.write_text(json.dumps({"schema_version": 3, "collect": {"flash": entry}}))
+    path.write_text(
+        json.dumps({"schema_version": 3, "collect": {"flash": entry}} | job)
+    )
+    return path
+
+
+def test_run_points_of_one_engine_size_are_one_task(tmp_path, checkpoint):
+    """What the requests ask of an Engine never starts another Engine."""
+    config = flash_job(tmp_path / "flash.json", checkpoint, [2])
     root = tmp_path / "bundle"
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=config, image=image, split=True)
-    assert built["parts"] == [f"00-prefix-0-{LABEL}", f"01-prefix-4096-{LABEL}"]
-    meta = inspect_bundle(root)
-    # Two prefill forwards without a prefix. Two more and two decode steps behind 4096.
-    assert [(spec["gpus"], spec["points"]) for spec in meta["parts"].values()] == [
-        (2, 2),
-        (2, 4),
-    ]
-    # Engines of one size keep the launch of the job as it is.
-    for spec in meta["parts"].values():
-        assert read(root / spec["input"])["launch"]["engine_arguments"] == {}
-    # Without a split the job is one part, as before.
-    whole = tmp_path / "whole"
-    assert prepare(Path(source), whole, config=config, image=image)["parts"] == [
-        "flash"
-    ]
+    # Batches of one and of two requests, without a cached prefix and behind
+    # 4096 tokens, in prefill and in decode: one Engine, one load of the model.
+    assert built["parts"] == ["flash"]
+    (spec,) = inspect_bundle(root)["parts"].values()
+    assert (spec["gpus"], spec["kind"]) == (2, "config")
+    # The same job with a second Engine size is one task more, not one per prefix.
+    both = flash_job(tmp_path / "both.json", checkpoint, [2, 4])
+    built = prepare(
+        Path(source), tmp_path / "both", config=both, image=image, split=True
+    )
+    assert built["parts"] == [f"00-tp2-{LABEL}", f"01-tp4-{LABEL}"]
+    parts = inspect_bundle(tmp_path / "both")["parts"].values()
+    assert [(spec["gpus"], spec["points"]) for spec in parts] == [(2, 6), (4, 6)]
 
 
 def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does(
     tmp_path, checkpoint
 ):
-    """Dividing by cached prefix does not name an Engine size the job left out."""
+    """A division names the size of an Engine only where a job has two."""
     from perfctl.build import InputError
 
-    config = tmp_path / "flash.json"
-    entry = {
-        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
-        "collections": ["dspark_segments"],
-        "grid": {
-            "batch_size": [1],
-            "prefill_prefix_len": [0, 4096],
-            "prefill_extend_len": [256],
-            "tp_size": [4],
-        },
-        "checkpoint": checkpoint,
-    }
-    config.write_text(json.dumps({"schema_version": 3, "collect": {"flash": entry}}))
+    config = flash_job(tmp_path / "flash.json", checkpoint, [4])
     image = "fixture@sha256:" + "a" * 64
     with pytest.raises(InputError, match="name that size under engine_arguments"):
         prepare(
             Path(source), tmp_path / "bundle", config=config, image=image, split=True
         )
-    # The same job with the size named is two Engines of that size.
-    named = json.loads(config.read_text()) | {"engine_arguments": {"tp_size": 4}}
-    config.write_text(json.dumps(named))
+    # The same job with the size named is one Engine of that size.
+    flash_job(config, checkpoint, [4], engine_arguments={"tp_size": 4})
     built = prepare(
         Path(source), tmp_path / "named", config=config, image=image, split=True
     )
-    assert built["parts"] == [f"00-prefix-0-{LABEL}", f"01-prefix-4096-{LABEL}"]
-    parts = inspect_bundle(tmp_path / "named")["parts"].values()
-    assert [spec["gpus"] for spec in parts] == [4, 4]
+    assert built["parts"] == ["flash"]
+    (spec,) = inspect_bundle(tmp_path / "named")["parts"].values()
+    assert spec["gpus"] == 4
 
 
 def test_job_whose_checkpoint_leaves_the_approved_directory_is_refused(tmp_path):

@@ -288,17 +288,16 @@ takes one config, full plan or approved profile and a source revision.
 
 ## Tasks
 
-The daemon divides a submitted job or plan into tasks that can be measured
-apart, and its sites measure as many of them side by side as they hold
-GPUs for. Each start of a measured target is a task: an operator sweep,
-the rank group of each size of a collective, an Engine. The run points of
-an Engine Collection are divided once more, by their tensor-parallel size
-and by the length of their cached prefix. One Engine has one size: a job
-of two sizes is measured as tasks only, and the Engine of each task has
-the size of its run points. An Engine serves the points behind one prefix
-from the same cache. The points behind another prefix start from a cache
-of their own just as well, on an Engine of their own, which loads the
-weights on other GPUs.
+The daemon divides a submitted job or plan into tasks, and its sites
+measure as many of them side by side as they hold GPUs for. A task is one
+start of a measured target: an operator sweep, the rank group of each size
+of a collective, an Engine. Nothing smaller is a task. An Engine loads the
+model once and then serves every run point that needs this Engine, so
+what its requests ask, how many a forward holds, how long their prompts
+are and how much of them the cache already holds, never divides a task.
+One Engine has one tensor-parallel size: a job of two sizes is two tasks,
+is measured as tasks only, and the Engine of each task has the size of
+its run points.
 
 The division is checked against the whole: the tasks together list and
 measure exactly what the input does, each under the same launch apart
