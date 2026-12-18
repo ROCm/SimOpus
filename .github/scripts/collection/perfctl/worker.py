@@ -313,6 +313,13 @@ def container_options(settings, *, measuring):
             isinstance(size, str) and re.fullmatch(r"[1-9][0-9]*[kmgKMG]?", size),
             "invalid shm_size",
         )
+    if runtime == "podman":
+        # Podman leaves the shared memory of a read-only container read-only
+        # where its own temporary mounts are off, as they are for a bounded
+        # /tmp. An Engine and its ranks create their semaphores there.
+        bound = f",size={size}" if size is not None else ""
+        options.append(f"--tmpfs=/dev/shm:rw,nosuid,nodev{bound},mode=1777")
+    elif size is not None:
         options.append("--shm-size=" + size)
     overlay = settings.get("python_overlay")
     if overlay is not None:

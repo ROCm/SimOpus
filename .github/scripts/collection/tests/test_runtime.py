@@ -16,16 +16,21 @@ IMAGE = "fixture@sha256:" + "a" * 64
 @pytest.mark.parametrize(
     "runtime,options,flags",
     [
-        ("podman", {}, ["--shm-size=8g"]),
+        # Podman gets a writable shared memory mount of its own in a read-only root.
+        ("podman", {}, ["--tmpfs=/dev/shm:rw,nosuid,nodev,size=8g,mode=1777"]),
         (
             "podman",
             {"group_add": ["keep-groups"], "shm_size": None},
-            ["--group-add=keep-groups"],
+            ["--tmpfs=/dev/shm:rw,nosuid,nodev,mode=1777", "--group-add=keep-groups"],
         ),
         (
             "podman",
             {"group_add": ["video", "1234"], "shm_size": "512M"},
-            ["--shm-size=512M", "--group-add=video", "--group-add=1234"],
+            [
+                "--tmpfs=/dev/shm:rw,nosuid,nodev,size=512M,mode=1777",
+                "--group-add=video",
+                "--group-add=1234",
+            ],
         ),
         (
             "docker",
@@ -70,14 +75,16 @@ def test_measurement_options_reach_worker_but_recovery_needs_no_groups(
     assert cmd[0] == runtime and cmd.count("--device") == 2
     assert ("--userns=keep-id" in cmd) == (runtime == "podman")
     assert "--user" in cmd and f"{os.getuid()}:{os.getgid()}" in cmd
-    assert [f for f in cmd if f.startswith(("--shm-size", "--group-add"))] == flags
+    shared = ("--shm-size", "--tmpfs=/dev/shm")
+    assert [f for f in cmd if f.startswith((*shared, "--group-add"))] == flags
+    assert "--read-only" in cmd and any(f.startswith("--tmpfs=/tmp:") for f in cmd)
     meta = dict(s, image=IMAGE)
     verify, _ = worker.command(tmp_path, tmp_path / "scratch", meta, ["bridge.py"])
     assert "--device" not in verify and not any(
         x.startswith("--group-add") for x in verify
     )
-    assert [f for f in verify if f.startswith("--shm-size")] == [
-        f for f in flags if f.startswith("--shm-size")
+    assert [f for f in verify if f.startswith(shared)] == [
+        f for f in flags if f.startswith(shared)
     ]
 
 
