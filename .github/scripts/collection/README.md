@@ -1,0 +1,484 @@
+# Collection daemon
+
+The daemon pins a SimOpus source revision, builds a collection bundle, schedules
+its tasks and keeps each verified PerfDB until delivery. The client talks to
+the daemon over a Unix socket.
+
+## Trust and access
+
+The socket's filesystem permissions are the only access control. A job
+that can open the socket can perform every operation on every request,
+including fetching results, cancelling someone else's collection and
+pausing or aborting a site.
+Keep the socket in a private directory. The `trusted_repositories` check
+is advisory because the client supplies the repository ID and run metadata.
+
+The daemon accepts any branch or tag of the configured source repository.
+It checks that a full commit ID is reachable from the specified ref.
+Commits found only on a fork or a pull request ref cannot be collected.
+Review which branches can run code and who can download the resulting
+artifacts.
+
+A published result contains the verified PerfDB files and a manifest with
+the source revision, input identity, software and hardware versions, workflow
+origin when present, and checksums. Each task and merge input identifies its
+site by alias and its attempt by ID. The manifest omits the compute node,
+scheduler job ID and host log paths. On the daemon host, run
+`simopus-collection-daemon status REQUEST --json` to look up the placement.
+
+Under `GITHUB_ACTIONS=true`, the client keeps node names, scheduler job IDs,
+log paths and free-form site diagnostics out of progress, JSON output and
+step summaries. Run `simopus-collection-daemon failures REQUEST` on the daemon
+host for the full diagnostics. This display policy cannot prevent a job
+with socket access from requesting operator details itself.
+
+Runner labels select machines. Anyone who can run a workflow targeting a
+label can use the corresponding socket. A public repository relies on the
+approval of workflows from outside contributors. Inspect the proposed
+workflow and every action it invokes before approving it. Use a fresh
+isolated environment per job and keep the runner registration keys out of
+the job's reach.
+
+## Install
+
+Copy this directory from a reviewed revision to a new release directory on
+each host. Keep the executable bits and put that directory on `PATH`. The
+entry point needs Python 3.12 and GNU `env`. It loads the adjacent
+`simopus_collection_daemon` and `perfctl` packages in isolated mode. Check
+`simopus-collection-daemon --help` and `simopus-collection-daemon site --help`
+from outside the checkout. Keep settings, keys and writable data outside
+the release. A runner needs read and execute access to the release and
+access to the client socket. Mount the release read-only.
+
+Docker sites and sandboxes require Docker CLI 20.10.0 or later. Its
+[`rm --force` command](https://github.com/docker/cli/commit/9a071a993a)
+succeeds even when automatic removal has already deleted the container.
+
+## Daemon settings
+
+Run `simopus-collection-daemon serve --config /etc/collection/daemon.json`
+under a service manager. Use absolute paths in JSON settings. Each site
+entry either contains the local site's settings or selects an SSH gateway.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `data` | `/var/lib/simopus-collection-daemon` | Persistent scheduler database, bundles, results and backups |
+| `socket` | `/run/simopus-collection-daemon/daemon.sock` | Private Unix socket |
+| `source`, `source_id` | Required | Git source URL and stable identifier recorded with the revision |
+| `sites`, `default_site` | Required | Map of site aliases to entries and the alias of the site a request without a site is offered to first |
+| `profiles` | No daemon allowlist | Map of approved profile names to placement and recipe policies |
+| `profiles.*.sites` | All sites | Sites permitted for a profile |
+| `profiles.*.routes` | Empty | Task-to-site map, overridden by explicit request routes |
+| `profiles.*.recipe` | Preinstalled bundle | Recipe digest from `site recipe` for an isolated build |
+| `defaults` | Empty except retries | Fallbacks for requests |
+| `defaults.gpu`, `defaults.framework`, `defaults.image` | Unset | Direct input conditions when absent from the request, the plan and the entry of the site. Sites require an approved image |
+| `defaults.retries` | 1 | Automatic retries per task, from 0 to 5 |
+| `interval` | 30 seconds | Time between daemon rounds unless woken earlier |
+| `backup` | Enabled | Automatic scheduler database copies under the data directory |
+| `backup.interval`, `backup.keep` | 3600 seconds, 48 copies | Backup frequency and number of recent copies retained |
+| `retention_days` | Keep indefinitely | Remove delivered results this many days after the last confirmation. Keep the request record |
+| `trusted_repositories` | Unrestricted | List of numeric repository IDs as strings for the advisory origin check |
+| `isolation` | Unconfigured | Commands for building and merging tested code |
+| `isolation.builder`, `isolation.merger` | Unset | Argument arrays for the two offline commands |
+| `isolation.timeout` | 1800 seconds | Per-command deadline, an integer greater than 60 |
+
+### Each entry in sites
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `ssh` | Local site | SSH alias for a remote gateway |
+| `ssh_config` | OpenSSH defaults | Absolute path to the client configuration with a restricted key and known host |
+| `gateway` | `perfctl-site` | Only command the SSH key should accept |
+| `transfer_timeout` | 300 seconds | SSH bundle upload or result download timeout |
+| `nodes` | No named placement | Permitted explicit node requests. Match the site's list |
+| `gpu` | Site's own setting | GPU model the site measures. An SSH entry can state it too. The daemon then keeps requests and tasks for another model away from the site |
+| `framework`, `image` | `defaults` | Framework version and container image the site measures with. A direct input takes them, and the `gpu`, where the request and the plan name none. State all three for a site that measures another GPU model than `defaults` name |
+| `features` | Empty | List of supported request features |
+| `direct`, `resources` | Disabled | Feature names for submitted configs or plans and batch resource overrides |
+| `max_in_flight` | Unlimited | Maximum active attempts at this site |
+| `interval` | Every round | Minimum seconds between site reconciliation passes |
+
+### Builder and merger
+
+Pass a binary request on standard input and return the reply on standard
+output. Keep each invocation in a fresh writable root and discard it on
+exit. Isolate the builder and merger from each other, credentials, network,
+service state, home directories and the runtime socket. Both need the
+wheel's runtime dependencies offline. The builder also needs Git, uv and
+Hatchling.
+
+For the supplied Docker sandbox, use
+`["simopus-collection-daemon", "site", "sandbox", "/etc/collection/sandbox.json", "builder"]`
+and replace the last argument with `merger` for the other command. The
+sandbox uses a new tmpfs each time and stops before the daemon deadline.
+
+| Name in sandbox settings | Default | Meaning |
+| --- | --- | --- |
+| `runtime` | `docker` | The example supports Docker only |
+| `image` | Required | Locally available digest-pinned image with Git and GNU timeout |
+| `environment` | Required | Read-only directory with `bin/python`, `bin/uv`, dependencies and `builder.json` |
+| `model_mounts` | Empty | Model directory of a job, or a directory above it, to the local directory a build reads there |
+| `limits` | No limits | CPU, memory, process and temporary storage caps |
+
+| Name in builder or merger settings | Default | Meaning |
+| --- | --- | --- |
+| `root` | Required | Private writable directory inside the sandbox |
+| `inputs` | Disabled | Enable direct inputs in the builder |
+| `inputs.models` | Empty | Approved model directories as a job names them, or directories above them |
+| `profiles` | None | Builder map from profile to fixed inputs, GPU, framework, image and declared model paths |
+
+A job names a model by the path of its directory in the measuring
+container. List that path, or a directory above it, under `inputs.models`
+of `builder.json`, and name it in the `model_mounts` of the sites that
+hold the model. With `{"root":"/tmp/work","inputs":{"models":[]}}` a
+build accepts model-independent inputs only.
+
+A build records the content identity of a model it is shown: mount the
+model in the sandbox with `model_mounts`. Every site then reads its own
+replica before it accepts a submission, before the measurement and after
+it, and refuses other content. That takes a replica with the same files on
+the build host, on the host of the site gateway and on every node. A
+model the build is not shown is named by its path alone. Nothing reads it
+then but the collector, so only the nodes that measure need to hold it.
+
+A link in a model directory is read as the file or folder it names. A
+snapshot of a Hugging Face cache links into folders beside it. Name the
+root of the cache in `model_mounts`, so that the links lead to their
+files inside the container too. A job then names the snapshot below that
+root. A site refuses a replica with a recorded identity whose links lead
+out of the directory it mounts: the collector would read another file
+there, or none.
+
+## Site settings
+
+Every node the site lists must already hold every approved image in the
+worker account's local runtime store. Collectors and verifiers use
+`--pull=never`. Check all eligible nodes before enabling a digest, including
+any host that can verify a recovered result.
+
+Link `current` to the release. Place `site.json` and a link to
+`current/collection-worker.sh` together in the site directory. For ROCm
+Slurm allocations link `allocated-devices` there to
+`current/allocated-devices.py`. Slurm runs a spooled launcher in this
+directory. It puts the site's trusted `bin` first on the search path before
+mapping devices. A forced SSH command should check the requested gateway
+name and run `simopus-collection-daemon site serve` with the absolute path
+to `site.json`.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `backend` | Required | `direct` or `slurm` |
+| `root`, `scratch` | Required | Durable bundles and receipts, and writable attempt workspace |
+| `worker` | Required | Absolute path to the launcher link |
+| `nodes` | No named placement | Allowlist for explicit node names. Restrict unpinned scheduling separately in Slurm |
+| `gpu`, `gpu_count` | Required GPU class, no Slurm capacity check | GPU product and available count. Direct sites require both |
+| `images` | Empty | Approved execution images pinned by digest |
+| `runtime` | `podman` | Site container runtime, `podman` or `docker` |
+| `verification_runtime` | Site runtime | Container runtime used during recovery |
+| `profiles` | No automatic profiles | Approved names. If omitted, preinstalled profiles remain available |
+| `direct_inputs` | False | Allow submitted configs and plans |
+| `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there. Absolute paths, none inside another |
+| `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
+| `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
+| `engine_env` | Empty | Allowed measurement engine overrides listed below |
+| `group_add` | Empty | Additional measurement groups. Podman's `keep-groups` must stand alone |
+
+### Direct sites
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `isolated` | Required | True on a dedicated machine, false on a machine shared with other users |
+| `direct_node`, `devices` | Required on both | Local node identifier and list of assigned device paths |
+| `idle_check` | Required on shared sites only | Absolute path to an executable that receives the selected device paths |
+| `minutes` | No limit | Wall time of one collection. Verification has a two-minute cap |
+
+A shared site requires Docker for measurement and recovery, `/dev/kfd`
+and one render device for each of its `gpu_count` GPUs. A measurement gets
+as many of them as it needs and sees no other. The detached worker
+chooses them under the slot lock just before measurement: the first
+devices of the list for which the idle check exits 0. Exit 1 means busy
+and other exit codes indicate an error. While too few devices are idle,
+or a scan times out, the same attempt waits until idle or cancelled. The
+site still measures one attempt at a time.
+
+The supplied `allocated-devices.py` samples the selected GPUs three times
+when passed device paths. It checks engine activity, KFD queues, per-process
+VRAM and at least 1 GiB of unexplained VRAM. A scan cannot reserve a GPU.
+
+### Slurm sites
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `account`, `partition`, `qos`, `reservation` | Scheduler defaults | Allocation account, GPU partition, service class and reservation |
+| `minutes`, `mem`, `cpus_per_task` | Scheduler defaults | Wall time, memory size and CPU count for GPU work |
+| `mem_per_gpu`, `cpus_per_gpu` | Unset | Memory size and CPU count for each GPU of a job, in place of `mem` and `cpus_per_task`. A measurement of several GPUs gets its multiple. A request that names memory or CPUs replaces the one it names |
+| `gpu_gres_type` | Untyped | GPU type passed with the requested count |
+| `whole_node` | False | Require a full GPU load matching capacity and request exclusive use |
+| `overrides` | None | Allowed partition and reservation lists and upper bounds for minutes, memory and CPUs |
+| `scontrol_status` | False | Consult the controller for missing accounting records while it still retains the job |
+| `inherit_slurm_cgroup` | False | Keep rootless Podman in the allocation and verify cgroup identity |
+| `verify_rocm_devices` | False | Verify KFD and the exact number of allocated render devices |
+
+### Host measurements
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `host_measurement`, `host_gpu_visible` | False | Both must be true for CPU measurements with GPU visibility |
+| `host_cpus`, `host_numa` | Unset | Fixed CPU list and NUMA node for host measurements |
+| `host_cpu_count` | Fixed placement | Select this many CPUs dynamically in one NUMA node. Requires Slurm, Podman and inherited cgroups |
+| `host_cpus_per_task` | `host_cpu_count` | CPU allocation covering dynamic placement |
+| `host_partition` | Required on Slurm for host work | Partition for CPU measurements |
+| `host_gpus` | None requested | Set to 1 to allocate one visible GPU for host work |
+
+### Container limits
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `limits.tmpfs` | Runtime default | Bound writable `/tmp` on the read-only root. A runtime gives it half of the host memory |
+| `limits.cpus`, `limits.pids` | No limit | CPU and process limits for direct sites and Docker sandboxes |
+| `limits.memory` | No limit | Memory limit for direct sites and Docker sandboxes |
+| `shm_size` | `8g` | Site container shared memory size. Null leaves it to the runtime. Podman gets it as a writable mount of its own, which its read-only root would not have |
+
+Nothing is limited unless a setting names a limit. A memory limit of a
+direct site also covers the pages used in the temporary filesystem and in
+the shared memory mount, and the pages of weights the collector has read.
+On Slurm, use scheduler CPU and memory limits. Only `limits.tmpfs`
+applies there.
+
+## Commands
+
+Run `simopus-collection-daemon COMMAND --help` for arguments. A submission
+takes one config, full plan or approved profile and a source revision.
+
+| Command | Default | Meaning |
+| --- | --- | --- |
+| `serve` | `/etc/simopus-collection-daemon/daemon.json` | Start the daemon using the selected configuration |
+| `submit` | Explicit request ID | Admit a collection or recognize an identical submission |
+| `collect` | Derived ID, 30-second polling | Submit, wait and fetch to the output directory |
+| `collector-run` | Derived ID, 30-second grace | Collect what a `simopus collector --run` command asks for |
+| `status` | All requests | Show progress. Use `--json` for detail |
+| `wait` | 30-second polling, no deadline | Follow a request until a terminal state or client timeout |
+| `failures` | All requests | Show failures and operator diagnostics |
+| `fetch` | New output directory | Download and verify files by size and digest |
+| `confirm` | Explicit artifact | Record delivery after saving the result |
+| `retry` | Current site | Give request, task and previous attempt ID. Choose a node or change sites |
+| `reroute` | All eligible tasks | Move work that has yet to start to the named site |
+| `cancel` | Entire request | Cancel the request or give both task and attempt |
+| `sites` | All sites | Show which sites are paused and their active and queued work |
+| `pause` | Named site | Give a site no new work. What it holds runs to its end |
+| `resume` | Named site | Give a paused site new work again |
+| `abort` | Queue again for the same site | Pause a site, stop what it holds and queue those tasks again |
+| `backup` | Same config as serve | Copy the scheduler database consistently to a new file |
+| `site serve` | One request | Serve the restricted SSH gateway on standard input and output |
+| `site work` | Named attempt | Execute the site's assigned work under the launcher |
+| `site prime-models` | All configured mounts | Hash reviewed replicas before a job |
+| `site attest` | Explicit decision and evidence | Record verified non-submission or loss after checking the scheduler and scratch |
+| `site recipe` | Named profile | Compute the builder's recipe digest |
+| `site builder`, `site merger` | One invocation | Build a bundle or merge databases inside isolation |
+| `site sandbox` | Explicit role | Launch the supplied offline Docker builder or merger |
+
+| Client exit status | Meaning |
+| --- | --- |
+| `0` | Success, including a wait ending ready or delivered |
+| `1` | Refusal, local error or collection requiring attention |
+| `2` | Cancelled request or invalid argument syntax |
+| `3` | `collector-run` found no daemon. The calling command collects by itself |
+| `69` | Daemon unreachable |
+| `75` | Wait deadline elapsed. The request can still be active |
+
+## Tasks
+
+The daemon divides a submitted job or plan into tasks, and its sites
+measure as many of them side by side as they hold GPUs for. A task is one
+site job. The division follows these rules:
+
+1. The work of a job is first divided by the number of GPUs it needs:
+   the GPUs, not the tensor-parallel size and not the Collection. Work
+   for the same number of GPUs is one task, which starts its processes,
+   Engines and servers one after the other.
+2. The work of eight GPUs and the work of one GPU is not divided further.
+3. Neither is the work of four GPUs or of two that is expected to end
+   within ten minutes.
+4. Other work of four GPUs becomes two tasks of nearly equal work. Where
+   it cannot be two such tasks, it becomes three.
+5. Other work of two GPUs becomes four tasks of nearly equal work. Where
+   it cannot be four such tasks, it becomes five, six or seven.
+6. A job becomes ten tasks at most.
+7. Tasks go out in the order of the GPUs they need: those of eight GPUs
+   first, then those of four, of two and of one.
+
+Two tasks of four GPUs and four tasks of two each fill a node of eight
+GPUs and end at about the same time. Work for another number of GPUs is
+one task, and so is work of two or four GPUs that has fewer run points
+than tasks to become, or for whose tasks rule 6 leaves no room: work of
+more GPUs is divided first.
+
+Work that is divided further is cut where it stands: each task takes the
+run points that follow those of the task before, in the order a start
+measures them. The prefixes of an Engine's run points grow in that order
+and a request keeps its prompt from run point to run point, so an Engine
+prefills the longest prefix of its own run points only. Every task loads
+the model for itself. One Engine has one tensor-parallel size: a job of
+two sizes is measured as tasks only, and the Engine of a task has the
+size of its run points.
+
+What work is expected to take is an estimate from what collections took:
+330 seconds until an Engine or a server measures its first run point and
+12 seconds a run point, 30 seconds and one second for other work, and
+one second for every 40000 tokens an Engine prefills. Tasks are of nearly
+equal work while the longest is expected to take at most a quarter more
+than the shortest. Where no number of tasks of rule 4 or 5 gives such
+tasks, the work becomes the number that comes nearest. The estimate
+orders work and limits nothing. The bundle of a job states it for each
+task as `seconds`, beside its `gpus` and run `points`. The name of a task
+says what it holds: `02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is
+the third task of its job, the first of four that share the work of two
+GPUs.
+
+The division is checked against the whole: the tasks together list and
+measure exactly what the input does, each under the same launch apart
+from the size of its Engine. An input that fails the check is one task.
+An input that is one task is measured as it was submitted. The daemon
+merges the PerfDBs of all tasks into the one it delivers. Set
+`max_in_flight` of a site entry to bound how many attempts the site holds
+at a time.
+
+A request that names a site, a node or routes is measured there. Any other
+direct input is offered to the default site first and then to the other
+sites in the order of the settings, as far as they are set up for it and
+measure the GPU model that the request or its plan names. Each site is
+asked with what it measures with: the `gpu`, `framework` and `image` of
+its entry. The first of them for which the pinned SimOpus plans the input
+takes the request and all its tasks, so a model that the GPU of the
+default site does not support is collected at the site that supports it.
+When no site can plan the input, the request waits for a person and says
+what each site refused. Within a site, the scheduler of the site chooses
+the nodes and the GPUs of each task.
+
+## Sites
+
+`pause SITE` stops the daemon from giving a site new work. The site
+finishes what it already holds and the daemon collects those results.
+New collections are still accepted. Their tasks wait in the queue, and
+`status` names the paused sites a request waits for. An attempt that never
+reached the site returns to the queue. `resume SITE` ends the pause. A
+pause outlives a daemon restart.
+
+`abort SITE` pauses the site and stops every unfinished attempt there. A
+task returns to the queue only after the site confirms that its attempt
+ended, so a site that cannot answer keeps its attempts. No retry is spent.
+A measurement that has already finished is kept and collected. Repeating
+the command changes nothing and finishes an abort that was cut off.
+Cancelling one of the stopped attempts by itself keeps its task from
+starting again.
+
+Afterwards the tasks wait for the same site until `resume`. With
+`--to OTHER` they move to another site instead, together with the tasks
+that only waited for the aborted site. A task stays where its profile,
+its request features or the stated GPU model do not allow the other
+site. The daemon never moves a task to another site by itself.
+
+## Collecting through `simopus collector --run`
+
+Where `SIMOPUS_COLLECTION_SOCKET` names the socket and this directory is
+on `PATH`, `simopus collector --run` calls `collector-run` and the daemon
+collects in place of the calling machine. The command names the job with
+`--config` or `--plan` and the result with `--perfdb-dir` or
+`SIMOPUS_PERFDB_DIR`. The client refuses every other option by name and
+exits 2. Put job parameters into the job file. The sites decide how a job
+runs. A dry run and `--help` stay on the calling machine. In the job's
+name, the daemon sees `-` for every character other than a letter, a
+digit, `_` or `-`.
+
+The request pins the commit of the calling SimOpus code. In a workflow run
+the commit must be on the branch or tag the run uses, elsewhere on `main`.
+The request is named after the workflow run and everything the command
+asks for. A re-run of the job therefore continues its request, and two
+jobs of one run that ask for exactly the same share one request.
+Interrupting the command stops it and leaves the request with the
+daemon. A request that was cancelled, or that waits for an operator, ends
+the command the same way on every re-run. After an operator's `retry`,
+re-run the job. After a cancellation, start a new workflow run.
+
+The result takes the place of the directory's PerfDB, which must hold no
+runs, and adds `manifest.json`. Where the daemon could not merge the
+tasks' databases, the directory gets `tasks/*.sqlite` in place of one
+PerfDB. A directory that holds runs or another result is refused before
+any site measures. The last line of standard output is one JSON object
+with `status`, `request`, `files` and, for one PerfDB, `database`. The
+request is then recorded as delivered to that directory. Saving the
+result from there, for example as a workflow artifact, is the caller's
+step. The daemon keeps a delivered result until `retention_days` have
+passed, or for good without that setting, so the same command can fetch
+it again after a failed upload.
+
+If no daemon answers within the grace period, `collector-run` exits 3 and
+the calling command collects on its own machine. Keep GPUs out of a job
+that reaches the socket. With the daemon down, the command would
+otherwise measure on GPUs that the sites' own jobs may be using.
+
+## Workflows and environment
+
+`collect.yml` checks out the commit, creates an empty PerfDB, runs
+`simopus collector --run` and uploads the PerfDB with its manifest. It
+never invokes the client, so it also collects on a runner that no daemon
+serves, in an environment that holds the collector runtime. A run can
+hold one collection for each combination of inputs. Its `site`,
+`gpu`, `framework`, `image`, `cpus`, `mem`, `minutes` and `retries` inputs
+reach the daemon through the variables below and mean nothing without
+one. The job runs the SimOpus CLI of the checked-out commit with
+`python3`, so its environment needs Python, Git and the Python packages
+SimOpus depends on. With a daemon it needs no GPU and no framework.
+`collect-sites.yml` pauses, resumes or aborts a site.
+`collect-cancel.yml` cancels a request or a named task and attempt. Both
+invoke the installed client.
+
+`collect-gemm.yml` and `collect-deepseek-v41-flash.yml` each call
+`collect.yml` once and pass it nothing but a job file of `jobs/`. A job
+file says what to collect and nothing else. Into which tasks the job is
+divided, and which site measures them with which framework and image, is
+the daemon's decision. The job of the model names the checkpoint as the
+collecting machine shows it, a snapshot below `/models/hub`. Mount the
+root of the Hugging Face cache that holds the snapshot there, with
+`model_mounts` where a daemon collects.
+
+GitHub logs step environments. Treat inputs as public and use site
+aliases. Keep node, partition and reservation choices in site settings or
+the operator CLI. Give the runners that collect the `collect` label. A
+job holds its runner until the collection ends. Give one runner that
+reaches the socket the `collect-control` label for the other two
+workflows, and restrict access to all of them.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SIMOPUS_COLLECTION_SOCKET` | Daemon socket default | Client socket, overridden by `--socket`. Its presence makes `simopus collector --run` ask the daemon |
+| `SIMOPUS_COLLECTION_SITE` | The daemon chooses | Site of a `collector-run` request |
+| `SIMOPUS_COLLECTION_GPU`, `SIMOPUS_COLLECTION_FRAMEWORK`, `SIMOPUS_COLLECTION_IMAGE` | Those of the site | Measurement conditions of a `collector-run` request |
+| `SIMOPUS_COLLECTION_CPUS`, `SIMOPUS_COLLECTION_MEM`, `SIMOPUS_COLLECTION_MINUTES` | Site settings | Resource overrides of a `collector-run` request |
+| `SIMOPUS_COLLECTION_RETRIES` | Daemon default | Automatic retries of a `collector-run` request |
+| `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |
+| `SIMOPUS_COLLECTION_IN_CONFIG`, `SIMOPUS_COLLECTION_IN_PLAN`, `SIMOPUS_COLLECTION_IN_RUNNER` | Set by `collect.yml` | Inputs of the workflow for its shell steps |
+| `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by `collect.yml` | PerfDB directory, artifact name and artifact link of a job |
+| `SIMOPUS_COLLECTION_OPERATION`, `SIMOPUS_COLLECTION_TO` | Set by `collect-sites.yml` | Operation and target site. The site itself is in `SIMOPUS_COLLECTION_SITE` |
+| `SIMOPUS_COLLECTION_REQUEST`, `SIMOPUS_COLLECTION_TASK`, `SIMOPUS_COLLECTION_ATTEMPT` | Set by `collect-cancel.yml` | What to cancel |
+| `SIMOPUS_COLLECTION_DEVICES` | Empty | Comma-separated device paths set by the launcher for Slurm |
+| `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | 1 | Parallel hash workers, 1 to 32, limited by CPU affinity |
+| `SIMOPUS_COLLECTION_TIMEOUT` | 1800 seconds | Isolation deadline supplied to the offline commands |
+| `SIMOPUS_COLLECTION_SOURCE` | Unset | Full clone for the integration tests |
+| `SIMOPUS_PERFDB_DIR` | `/perfctl/work` in the worker | Attempt database directory. Builder and merger use the bundle root. `collector-run` delivers there when its command names no directory |
+| `SIMOPUS_SCRATCH_DIR`, `SIMOPUS_CACHE_DIR` | `/tmp/pc/s`, `/tmp/pc/c` | Worker scratch and cache directories |
+| `PATH`, `HOME`, `USER`, `LOGNAME` | Host values if present | Detached worker search path and account context |
+| `XDG_RUNTIME_DIR`, `TMPDIR` | Host values if present | Runtime session and temporary directory for the worker |
+| `DOCKER_HOST`, `CONTAINER_HOST` | Runtime defaults | Host-side Docker and Podman endpoints |
+| `SLURM_JOB_ID` | Unset | Allocation identity used by the launcher, worker and cgroup checks |
+| `SLURM_JOB_GPUS`, `SLURM_STEP_GPUS` | Unset | Physical job and step GPU ordinals from Slurm |
+| `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` | Unset | Runtime visibility masks checked against the allocation |
+| `SGLANG_SET_CPU_AFFINITY` | No override | Engine override allowing `0` |
+| `GLOO_SOCKET_IFNAME`, `NCCL_SOCKET_IFNAME` | No override | Engine interface overrides allowing `lo` |
+| `MAX_JOBS` | No override | Engine build concurrency override from 1 to 32 |
+| `GITHUB_ACTIONS` | Unset | The value `true` selects workflow output and origin reporting |
+| `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID` | Unset | Repository name and numeric origin ID |
+| `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` | Unset | Workflow execution and attempt used for submission and delivery |
+| `GITHUB_REF`, `GITHUB_SHA` | Unset | Workflow ref and commit |
+| `GITHUB_ACTOR`, `GITHUB_WORKFLOW` | Unset | Originating actor and workflow name |
+| `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY` | Unset | Files receiving wait status and the public step summary |

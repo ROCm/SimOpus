@@ -1,0 +1,47 @@
+# Cancel a collection of the SimOpus Collection Daemon. Cancelling a run of the
+# Collect workflow only stops waiting. This workflow is the explicit action that
+# withdraws the work itself.
+name: Collect cancel
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Request ID to cancel
+        type: string
+        required: true
+      task:
+        description: Cancel only this task's active attempt, empty cancels the whole request
+        type: string
+      attempt:
+        description: ID of that active attempt, required with task
+        type: string
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  cancel:
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Cancel the request or one attempt
+        env:
+          SIMOPUS_COLLECTION_REQUEST: ${{ inputs.request }}
+          SIMOPUS_COLLECTION_TASK: ${{ inputs.task }}
+          SIMOPUS_COLLECTION_ATTEMPT: ${{ inputs.attempt }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          valid_name "$SIMOPUS_COLLECTION_REQUEST" || { echo "::error::Invalid request ID."; exit 1; }
+          args=()
+          if [ -n "$SIMOPUS_COLLECTION_TASK" ] || [ -n "$SIMOPUS_COLLECTION_ATTEMPT" ]; then
+            valid_name "$SIMOPUS_COLLECTION_TASK" && [[ $SIMOPUS_COLLECTION_ATTEMPT =~ ^[a-f0-9]{32}$ ]] ||
+              { echo "::error::Give a task and its attempt ID together."; exit 1; }
+            args+=(--task "$SIMOPUS_COLLECTION_TASK" --attempt "$SIMOPUS_COLLECTION_ATTEMPT")
+          fi
+          simopus-collection-daemon cancel "${args[@]}" -- "$SIMOPUS_COLLECTION_REQUEST"
+          simopus-collection-daemon status -- "$SIMOPUS_COLLECTION_REQUEST"

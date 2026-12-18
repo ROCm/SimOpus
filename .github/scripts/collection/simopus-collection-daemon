@@ -1,0 +1,16 @@
+#!/usr/bin/env -S python3 -IB
+"""Run the client, service or site commands from one installed directory."""
+
+import runpy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+site = sys.argv[1:2] == ["site"]
+if site:
+    del sys.argv[1]
+runpy.run_module(
+    "perfctl" if site else "simopus_collection_daemon",
+    run_name="__main__",
+    alter_sys=True,
+)

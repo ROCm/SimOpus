@@ -1,0 +1,6 @@
+schema_version: 3
+description: Small standalone BF16 GEMM sweep
+collect:
+  sweep:
+    op: gemm
+    grid: {m: [1, 128], n: [4096], k: [4096], quant: [bfloat16]}

@@ -1,0 +1,218 @@
+# Collect a job with `simopus collector --run` and keep its PerfDB as a
+# workflow artifact.
+#
+# The workflow does not know what kind of runner it gets. The command collects
+# on the GPUs of the runner's machine. Where a Collection Daemon serves the
+# runner, the command hands the job to the Daemon instead and waits for the
+# result. The PerfDB directory holds the collected runs either way.
+#
+# A runner needs Python and Git. Without a Daemon its environment must be one
+# that `simopus collector --run` collects in, with the GPUs and the framework
+# visible, as in the SimOpus image.
+#
+# Re-running the job starts the same command again. With a Daemon that
+# continues the request of this run, and cancelling the run only stops
+# waiting. On the runner's own GPUs it collects again, and cancelling the run
+# ends the collection.
+#
+# A calling job must allow `contents: read`.
+name: Collect
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Collect job file in this repository
+        type: string
+      plan:
+        description: Complete plan JSON file in this repository
+        type: string
+      runner:
+        description: Label of the runners that may collect
+        type: string
+        default: collect
+      site:
+        description: With a Collection Daemon, the site for all tasks
+        type: string
+      gpu:
+        description: With a Collection Daemon, the GPU model to measure
+        type: string
+      framework:
+        description: With a Collection Daemon, the framework version to measure
+        type: string
+      image:
+        description: With a Collection Daemon, the container image to measure in
+        type: string
+      cpus:
+        description: With a Collection Daemon, CPUs for each site job
+        type: string
+      mem:
+        description: With a Collection Daemon, memory for each site job
+        type: string
+      minutes:
+        description: With a Collection Daemon, time limit of each site job in minutes
+        type: string
+      retries:
+        description: With a Collection Daemon, automatic retries for each task
+        type: string
+  workflow_dispatch:
+    inputs:
+      config:
+        description: Collect job file in this repository
+        type: string
+      plan:
+        description: Complete plan JSON file in this repository
+        type: string
+      runner:
+        description: Label of the runners that may collect
+        type: string
+        default: collect
+      site:
+        description: With a Collection Daemon, the site for all tasks
+        type: string
+      gpu:
+        description: With a Collection Daemon, the GPU model to measure
+        type: string
+      framework:
+        description: With a Collection Daemon, the framework version to measure
+        type: string
+      image:
+        description: With a Collection Daemon, the container image to measure in
+        type: string
+      cpus:
+        description: With a Collection Daemon, CPUs for each site job
+        type: string
+      mem:
+        description: With a Collection Daemon, memory for each site job
+        type: string
+      minutes:
+        description: With a Collection Daemon, time limit of each site job in minutes
+        type: string
+      retries:
+        description: With a Collection Daemon, automatic retries for each task
+        type: string
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  collect:
+    runs-on: ${{ inputs.runner || 'collect' }}
+    # The longest a job may run on a self-hosted runner.
+    timeout-minutes: 7200
+    env:
+      SIMOPUS_COLLECTION_IN_CONFIG: ${{ inputs.config }}
+      SIMOPUS_COLLECTION_IN_PLAN: ${{ inputs.plan }}
+      SIMOPUS_COLLECTION_IN_RUNNER: ${{ inputs.runner }}
+      # Read only where a Collection Daemon collects. An input left empty is
+      # the Daemon's decision.
+      SIMOPUS_COLLECTION_SITE: ${{ inputs.site }}
+      SIMOPUS_COLLECTION_GPU: ${{ inputs.gpu }}
+      SIMOPUS_COLLECTION_FRAMEWORK: ${{ inputs.framework }}
+      SIMOPUS_COLLECTION_IMAGE: ${{ inputs.image }}
+      SIMOPUS_COLLECTION_CPUS: ${{ inputs.cpus }}
+      SIMOPUS_COLLECTION_MEM: ${{ inputs.mem }}
+      SIMOPUS_COLLECTION_MINUTES: ${{ inputs.minutes }}
+      SIMOPUS_COLLECTION_RETRIES: ${{ inputs.retries }}
+    steps:
+      - name: Check the inputs and name the result
+        id: result
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          file=$SIMOPUS_COLLECTION_IN_CONFIG$SIMOPUS_COLLECTION_IN_PLAN
+          [ -n "$file" ] && { [ -z "$SIMOPUS_COLLECTION_IN_CONFIG" ] || [ -z "$SIMOPUS_COLLECTION_IN_PLAN" ]; } ||
+            fail "Give exactly one of config and plan."
+          case "$file" in
+            /*) fail "config and plan take a path inside this repository, not an absolute path." ;;
+          esac
+          case "/$file/" in
+            */../*) fail "config and plan must not contain '..'." ;;
+          esac
+          # An artifact cannot be replaced and its name is taken once per run.
+          # Each attempt saves under its own name, and so does each collection
+          # of a run that differs from the others in any input.
+          stem=${file##*/}
+          stem=${stem%.*}
+          stem=${stem//[^a-zA-Z0-9_.-]/-}
+          mark=$(
+            printf '%s\0' "$SIMOPUS_COLLECTION_IN_CONFIG" "$SIMOPUS_COLLECTION_IN_PLAN" \
+              "$SIMOPUS_COLLECTION_IN_RUNNER" "$SIMOPUS_COLLECTION_SITE" "$SIMOPUS_COLLECTION_GPU" \
+              "$SIMOPUS_COLLECTION_FRAMEWORK" "$SIMOPUS_COLLECTION_IMAGE" "$SIMOPUS_COLLECTION_CPUS" \
+              "$SIMOPUS_COLLECTION_MEM" "$SIMOPUS_COLLECTION_MINUTES" "$SIMOPUS_COLLECTION_RETRIES" |
+              sha256sum | cut -c1-8
+          )
+          echo "artifact=perfdb-$stem-$mark-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "dir=$(mktemp -d "$RUNNER_TEMP/collect.XXXXXXXX")/perfdb" >> "$GITHUB_OUTPUT"
+      - name: Check out the commit to collect with
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          lfs: false
+      - name: Collect
+        env:
+          SIMOPUS_COLLECTION_RESULT: ${{ steps.result.outputs.dir }}
+          # The wait for a Daemon ends an hour before the job limit. The job
+          # then reports a request that is still in progress instead of being
+          # cut off, and has time left for the steps around the wait.
+          SIMOPUS_COLLECTION_WAIT_SECONDS: '428400'
+        run: |
+          set -euo pipefail
+          file=$SIMOPUS_COLLECTION_IN_CONFIG$SIMOPUS_COLLECTION_IN_PLAN
+          # A link in the checkout must not lead out of the workspace either.
+          root=$(realpath -e -- "$GITHUB_WORKSPACE")
+          real=$(realpath -e -- "$file") || real=
+          case "$real" in
+            "$root"/*) ;;
+            *) real= ;;
+          esac
+          if [ ! -f "$real" ]; then
+            echo "::error::config or plan is not a file inside this repository at this commit."
+            exit 1
+          fi
+          if [ -n "$SIMOPUS_COLLECTION_IN_CONFIG" ]; then
+            job=(--config "$real")
+          else
+            job=(--plan "$real")
+          fi
+          # The code of this commit collects, with the packages of the runner.
+          export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
+          # A new directory of this job, so the artifact holds this job's runs only.
+          python3 -m simopus perfdb --init --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"
+          # The command takes the runner's signals itself when the run is cancelled.
+          exec python3 -m simopus collector --run "${job[@]}" --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"
+      - name: Upload the PerfDB
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.result.outputs.artifact }}
+          # The directory can also hold the caches of a collection.
+          path: |
+            ${{ steps.result.outputs.dir }}/perfdb.sqlite
+            ${{ steps.result.outputs.dir }}/manifest.json
+            ${{ steps.result.outputs.dir }}/tasks
+          if-no-files-found: error
+      - name: Write the run summary
+        env:
+          SIMOPUS_COLLECTION_RESULT: ${{ steps.result.outputs.dir }}
+          SIMOPUS_COLLECTION_ARTIFACT: ${{ steps.result.outputs.artifact }}
+          SIMOPUS_COLLECTION_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/src${PYTHONPATH:+:$PYTHONPATH}"
+          {
+            echo "### Collected PerfDB"
+            echo
+            echo "Saved as artifact [\`$SIMOPUS_COLLECTION_ARTIFACT\`]($SIMOPUS_COLLECTION_ARTIFACT_URL)."
+            if [ -f "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite" ]; then
+              echo
+              echo '```text'
+              python3 -m simopus perfdb --list --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

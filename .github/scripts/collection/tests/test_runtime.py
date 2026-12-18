@@ -1,0 +1,325 @@
+"""Only reviewed site policy may add groups or change container shared memory."""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from conftest import executable, staged
+from perfctl import worker
+from perfctl.common import read
+from perfctl.site import Site
+
+IMAGE = "fixture@sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize(
+    "runtime,options,flags",
+    [
+        # Podman gets a writable shared memory mount of its own in a read-only root.
+        ("podman", {}, ["--tmpfs=/dev/shm:rw,nosuid,nodev,size=8g,mode=1777"]),
+        (
+            "podman",
+            {"group_add": ["keep-groups"], "shm_size": None},
+            ["--tmpfs=/dev/shm:rw,nosuid,nodev,mode=1777", "--group-add=keep-groups"],
+        ),
+        (
+            "podman",
+            {"group_add": ["video", "1234"], "shm_size": "512M"},
+            [
+                "--tmpfs=/dev/shm:rw,nosuid,nodev,size=512M,mode=1777",
+                "--group-add=video",
+                "--group-add=1234",
+            ],
+        ),
+        (
+            "docker",
+            {"group_add": ["video", "render"], "shm_size": "128g"},
+            ["--shm-size=128g", "--group-add=video", "--group-add=render"],
+        ),
+        (
+            "docker",
+            {"group_add": ["999"], "shm_size": "8192"},
+            ["--shm-size=8192", "--group-add=999"],
+        ),
+    ],
+)
+def test_measurement_options_reach_worker_but_recovery_needs_no_groups(
+    lab, tmp_path, monkeypatch, runtime, options, flags
+):
+    cfg, s, rev, *_ = lab
+    bundle = Path(s["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    bundle.write_text(json.dumps(dict(read(bundle), image=IMAGE)))
+    s.update(
+        backend="slurm", worker="/worker", images=[IMAGE], runtime=runtime, **options
+    )
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("SIMOPUS_COLLECTION_DEVICES", "/dev/kfd,/dev/dri/renderD128")
+    executable(tmp_path / "sbatch", "echo 41")
+    executable(tmp_path / "sacct", "exit 0")
+    executable(tmp_path / "squeue", "exit 0")
+    intent = staged(lab)
+    aid = intent["attempt"]
+    Site(lab[1]).submit(intent)
+    recorded = []
+
+    def runtime_call(cmd, env, *args):
+        recorded.append(cmd)
+        (args[0] / "stderr").write_text("runtime launch error\n")
+        return 125
+
+    monkeypatch.setattr(worker, "collect", runtime_call)
+    assert Site(s).work(aid)["state"] == "FAILED"
+    assert (Site(s).folder(aid) / "stderr").read_text() == "runtime launch error\n"
+    (cmd,) = recorded
+    assert cmd[0] == runtime and cmd.count("--device") == 2
+    assert ("--userns=keep-id" in cmd) == (runtime == "podman")
+    assert "--user" in cmd and f"{os.getuid()}:{os.getgid()}" in cmd
+    shared = ("--shm-size", "--tmpfs=/dev/shm")
+    assert [f for f in cmd if f.startswith((*shared, "--group-add"))] == flags
+    assert "--read-only" in cmd and any(f.startswith("--tmpfs=/tmp:") for f in cmd)
+    meta = dict(s, image=IMAGE)
+    verify, _ = worker.command(tmp_path, tmp_path / "scratch", meta, ["bridge.py"])
+    assert "--device" not in verify and not any(
+        x.startswith("--group-add") for x in verify
+    )
+    assert [f for f in verify if f.startswith(shared)] == [
+        f for f in flags if f.startswith(shared)
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        *(
+            {"shm_size": v}
+            for v in (
+                "",
+                0,
+                False,
+                "0g",
+                "-1m",
+                " 8g",
+                "8GB",
+                "8g\n",
+                "8g --privileged",
+            )
+        ),
+        *(
+            {"group_add": v}
+            for v in (
+                None,
+                "render",
+                [True],
+                [44],
+                [""],
+                ["-root"],
+                ["group:44"],
+                ["render\n"],
+                ["a,b"],
+                ["4294967295"],
+                ["render", "render"],
+                ["keep-groups", "video"],
+            )
+        ),
+        {"runtime": "docker", "group_add": ["keep-groups"]},
+        {"runtime": "unknown"},
+    ],
+)
+def test_bad_runtime_policy_stops_before_a_claim(tmp_path, invalid):
+    s = dict(
+        root=str(tmp_path),
+        backend="slurm",
+        worker="/worker",
+        gpu="mi355x",
+        images=[IMAGE],
+        **invalid,
+    )
+    meta = dict(image=IMAGE, gpu="mi355x", parts={"gemm": {"gpus": 1}})
+    with pytest.raises(ValueError, match="runtime|shm_size|group"):
+        Site(s).check_placement(meta, "gemm")
+    with pytest.raises(ValueError, match="runtime|shm_size|group"):
+        worker.command(
+            tmp_path, tmp_path / "work", dict(meta, **invalid), ["-m", "simopus"]
+        )
+
+
+def test_nonroot_container_env_aiter_dir_and_python_overlay(lab, tmp_path, monkeypatch):
+    cfg, s, rev, *_ = lab
+    bundle = Path(s["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    bundle.write_text(json.dumps(dict(read(bundle), image=IMAGE)))
+    overlay = tmp_path / "site-deps"
+    overlay.mkdir()
+    s.update(
+        backend="slurm",
+        worker="/worker",
+        images=[IMAGE],
+        runtime="docker",
+        group_add=["992"],
+        python_overlay=str(overlay),
+    )
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("SIMOPUS_COLLECTION_DEVICES", "/dev/kfd,/dev/dri/renderD128")
+    monkeypatch.setenv("SLURM_JOB_ID", "424")
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4")
+    executable(tmp_path / "sbatch", "echo 424")
+    executable(tmp_path / "sacct", "exit 0")
+    executable(tmp_path / "squeue", "exit 0")
+    intent = staged(lab)
+    aid = intent["attempt"]
+    Site(lab[1]).submit(intent)
+    seen = {}
+
+    def fake_collect(cmd, env, work, dest, direct):
+        seen["cmd"] = cmd
+        seen["aiter"] = (work / ".aiter/jit/build").is_dir()
+        (work / "stderr").write_bytes(b"")
+        return 1
+
+    monkeypatch.setattr(worker, "collect", fake_collect)
+    Site(s).work(aid)
+    cmd = seen["cmd"]
+    assert seen["aiter"] is True
+    assert f"{overlay}:/perfctl/python:ro" in cmd
+    assert "USERNAME=perfctl" in cmd
+    assert not any(
+        a.startswith(
+            ("ROCR_VISIBLE_DEVICES=", "HIP_VISIBLE_DEVICES=", "CUDA_VISIBLE_DEVICES=")
+        )
+        for a in cmd
+    )
+    assert "SIMOPUS_SCRATCH_DIR=/tmp/pc/s" in cmd
+    assert "SIMOPUS_CACHE_DIR=/tmp/pc/c" in cmd
+    assert "TORCHINDUCTOR_CACHE_DIR=/tmp/pc/c/ind" in cmd
+    assert "TRITON_CACHE_DIR=/tmp/pc/c/triton" in cmd
+    assert "FLYDSL_RUNTIME_CACHE_DIR=/tmp/pc/c/flydsl" in cmd
+    pypath = [a for a in cmd if a.startswith("PYTHONPATH=")]
+    assert pypath == ["PYTHONPATH=/perfctl/bundle/lib:/perfctl/python"]
+    assert "HOME=/perfctl/work" in cmd and "SIMOPUS_PERFDB_DIR=/perfctl/work" in cmd
+    assert cmd[cmd.index("--config") + 1] == "/perfctl/bundle/job.yaml"
+    assert cmd[cmd.index("--perfdb-dir") + 1] == "/perfctl/work"
+    assert not any(str(tmp_path) in arg for arg in cmd[cmd.index("--entrypoint") :])
+
+
+@pytest.mark.parametrize("bad", ["relative/deps", "/tmp/a:b", "/tmp/../bad", "/"])
+def test_invalid_python_overlay_rejected_before_claim(lab, tmp_path, bad):
+    cfg, s, rev, *_ = lab
+    bundle = Path(s["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    bundle.write_text(json.dumps(dict(read(bundle), image=IMAGE)))
+    s.update(
+        backend="slurm",
+        worker="/worker",
+        images=[IMAGE],
+        python_overlay=bad,
+    )
+    intent = staged(lab)
+    site = Site(s)
+    with pytest.raises(ValueError, match="python_overlay"):
+        site.submit(intent)
+    assert not (site.folder(intent["attempt"]) / "claimed").exists()
+
+
+@pytest.mark.parametrize(
+    "case", ["root", "double", "dot", "trailing", "parent-link", "link", "file", "gone"]
+)
+def test_overlay_must_be_a_canonical_directory_at_both_boundaries(tmp_path, case):
+    real = tmp_path / "real"
+    overlay = real / "deps"
+    overlay.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    link = tmp_path / "linked-deps"
+    link.symlink_to(overlay, target_is_directory=True)
+    file = tmp_path / "file"
+    file.touch()
+    value = {
+        "root": "//",
+        "double": f"{real}//deps",
+        "dot": f"{real}/./deps",
+        "trailing": f"{overlay}/",
+        "parent-link": str(alias / "deps"),
+        "link": str(link),
+        "file": str(file),
+        "gone": str(tmp_path / "absent"),
+    }[case]
+    site = Site(dict(root=str(tmp_path), backend="manual", python_overlay=value))
+    meta = dict(image=IMAGE, python_overlay=value)
+    with pytest.raises(ValueError, match="python_overlay"):
+        site.check_placement(meta, "gemm")
+    with pytest.raises(ValueError, match="python_overlay"):
+        worker.command(tmp_path, tmp_path / "work", meta, ["bridge.py"])
+
+
+@pytest.mark.parametrize("replacement", ["missing", "file", "link", "parent-link"])
+def test_overlay_rechecked_after_queue_admission(
+    lab, tmp_path, monkeypatch, replacement
+):
+    cfg, s, rev, *_ = lab
+    bundle = Path(s["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    bundle.write_text(json.dumps(dict(read(bundle), image=IMAGE)))
+    parent = tmp_path / "runtime"
+    overlay = parent / "deps"
+    overlay.mkdir(parents=True)
+    s.update(
+        backend="slurm",
+        worker="/worker",
+        images=[IMAGE],
+        runtime="podman",
+        group_add=["keep-groups"],
+        python_overlay=str(overlay),
+    )
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("SIMOPUS_COLLECTION_DEVICES", "/dev/kfd,/dev/dri/renderD128")
+    for tool, script in (
+        ("sbatch", "echo 51"),
+        ("sacct", "exit 0"),
+        ("squeue", "exit 0"),
+    ):
+        executable(tmp_path / tool, script)
+    intent = staged(lab)
+    aid = intent["attempt"]
+    Site(lab[1]).submit(intent)
+    site = Site(s)
+    assert (site.folder(aid) / "claimed").is_dir()
+    meta = dict(s, image=IMAGE)
+    verify, _ = worker.command(tmp_path, tmp_path / "work", meta, ["bridge.py"])
+    assert f"{overlay}:/perfctl/python:ro" in verify and "--device" not in verify
+    if replacement == "parent-link":
+        parent.symlink_to(parent.rename(tmp_path / "moved"), target_is_directory=True)
+    else:
+        overlay.rmdir()
+        if replacement == "link":
+            overlay.symlink_to(tmp_path, target_is_directory=True)
+        elif replacement == "file":
+            overlay.touch()
+    monkeypatch.setattr(
+        worker, "collect", lambda *args: pytest.fail("unexpected launch")
+    )
+    reply = site.work(aid)
+    assert reply["state"] == "FAILED" and not reply["retryable"]
+    assert "python_overlay" in reply["reason"]
+    assert not (site.folder(aid) / "started").exists()
+    assert Site(lab[1]).observe(intent)["state"] == "FAILED"
+    with pytest.raises(ValueError, match="python_overlay"):
+        worker.command(tmp_path, tmp_path / "work", meta, ["bridge.py"])
+
+
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+@pytest.mark.parametrize("args", [["-m", "simopus"], ["bridge.py"]])
+def test_site_containers_cannot_gain_privileges(tmp_path, runtime, args):
+    cmd, _ = worker.command(
+        tmp_path, tmp_path / "work", dict(runtime=runtime, image=IMAGE), args
+    )
+    flags = cmd[: cmd.index(IMAGE)]
+    assert "--cap-drop=ALL" in flags and "--security-opt=no-new-privileges" in flags
+
+
+@pytest.mark.parametrize("value", ["other", "", None, 1])
+def test_invalid_recovery_runtime_is_rejected_when_loading_the_site(station, value):
+    start, site, *_ = station
+    settings = dict(site, verification_runtime=value)
+    with pytest.raises(ValueError, match="verification_runtime"):
+        start(sites={"test": settings})
+    with pytest.raises(ValueError, match="verification_runtime"):
+        Site(settings)

@@ -189,7 +189,7 @@ docker run --rm -v /data/perfdb:/perfdb simopus \
 
 The command prints `/perfdb/perfdb.sqlite`, the path of the new file in the container;
 on the host it is `/data/perfdb/perfdb.sqlite`. The file holds the initialization data of
-SimOpus, the MI350X and MI355X hardware descriptions and the operation registry with its
+SimOpus, the MI325X, MI350X and MI355X hardware descriptions and the operation registry with its
 dispatch rows, and no run. Docker creates `/data/perfdb` when it does not exist.
 
 Run the command as shown, without `--force`: it refuses a directory that already holds

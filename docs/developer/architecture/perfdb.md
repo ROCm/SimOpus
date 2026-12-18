@@ -80,6 +80,8 @@ descriptions store integer hardware peaks. `gpu.matrix_flops_per_second` counts 
 matrix operations per second at each precision a model computes in, under the dtype
 words of a model configuration: `bf16` (BF16 or FP16), `fp8` (OCP FP8 without
 structured sparsity), `fp4` (OCP MXFP4) and `fp32` (single precision).
+The MI325X description gives BF16 and FP32 rates. Its CDNA 3 FP8 format is
+FNUZ, so the description omits the OCP FP8 rate. It also omits MXFP4.
 `gpu.vector_flops_per_second` counts vector operations per second, the rate of the
 arithmetic that is not a matrix product: the architecture white papers publish one
 figure for FP32 and FP16 vectors, and a GPU without a published figure holds no such
@@ -94,7 +96,7 @@ one link to each peer, and its description also holds the rate of one GPU pair a
 prefill worker to a decode worker reads (`estimate_pd_kv_transfer_ms`).
 `node.num_gpus_per_node` counts the
 GPUs the link connects, which hold a tensor-parallel group: the 8 GPUs of an
-MI350-series node. `SystemSpec`
+MI325X or MI350-series node. `SystemSpec`
 reads these facts for the [estimates](#the-estimate-of-an-operation) and refuses a
 description without the fact it reads.
 To update an older PerfDB, read the shipped descriptions from a new PerfDB with
