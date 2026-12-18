@@ -281,6 +281,21 @@ nothing.
 A prediction reads the `completed` runs its recipe names; see
 [from collection to prediction](../collector-guide.md#from-collection-to-prediction).
 
+### Collection through a Collection Daemon
+
+Where `SIMOPUS_COLLECTION_SOCKET` names the socket of a
+[Collection Daemon](../../../.github/scripts/collection/README.md#collecting-through-simopus-collector---run)
+and the Daemon's client, `simopus-collection-daemon`, is on the search path,
+`collector --run` gives its collection to the Daemon. The Daemon collects the job
+on the sites it schedules, in place of this machine. The command waits, leaves the
+result in the PerfDB directory and ends with the exit status of the client. The
+directory holds a PerfDB without runs, or no PerfDB: the result takes its place.
+The command then takes `--config` or `--plan`, and the PerfDB directory from
+`--perfdb-dir` or `SIMOPUS_PERFDB_DIR`; the client refuses every other option. A
+dry run and `--help` are answered on this machine.
+Without the variable, and when no Daemon answers, the command collects on this
+machine.
+
 ### Dry run
 
 `simopus collector --run ... --dry-run` does what a collection does before it
