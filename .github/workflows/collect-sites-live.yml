@@ -1,0 +1,231 @@
+# The job of collect-sites.yml, started by a push to this branch only.
+# GitHub starts a manual workflow from the default branch alone.
+name: Collection sites validation
+on:
+  push:
+    branches: [ci/collection-daemon-live]
+    paths: [.github/workflows/collect-sites-live.yml]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  step-1-status:
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: 'status'
+          SIMOPUS_COLLECTION_SITE: ''
+          SIMOPUS_COLLECTION_TO: ''
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi
+  step-2-pause:
+    needs: step-1-status
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: 'pause'
+          SIMOPUS_COLLECTION_SITE: 'cluster'
+          SIMOPUS_COLLECTION_TO: ''
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi
+  step-3-abort:
+    needs: step-2-pause
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: 'abort'
+          SIMOPUS_COLLECTION_SITE: 'local'
+          SIMOPUS_COLLECTION_TO: 'cluster'
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi
+  step-4-resume:
+    needs: step-3-abort
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: 'resume'
+          SIMOPUS_COLLECTION_SITE: 'cluster'
+          SIMOPUS_COLLECTION_TO: ''
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi
+  step-5-resume:
+    needs: step-4-resume
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: 'resume'
+          SIMOPUS_COLLECTION_SITE: 'local'
+          SIMOPUS_COLLECTION_TO: ''
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi
