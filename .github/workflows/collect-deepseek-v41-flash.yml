@@ -15,6 +15,11 @@ on:
       site:
         description: With a Collection Daemon, the site for all tasks
         type: string
+  # Validation branch only: GitHub starts a manual workflow from the default
+  # branch alone. A push gives no input, so the site is named below.
+  push:
+    branches: [ci/collection-daemon-live]
+    paths: [.github/workflows/collect-deepseek-v41-flash.yml]
 permissions:
   contents: read
 jobs:
@@ -22,7 +27,7 @@ jobs:
     uses: ./.github/workflows/collect.yml
     with:
       plan: .github/scripts/collection/jobs/deepseek-v41-flash-tp2.json
-      site: ${{ inputs.site }}
+      site: ${{ inputs.site || 'cluster' }}
       gpu: mi355x
       framework: 0.5.22.dev20261029+g1ab008f5b0
       image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
@@ -30,7 +35,7 @@ jobs:
     uses: ./.github/workflows/collect.yml
     with:
       plan: .github/scripts/collection/jobs/deepseek-v41-flash-tp4.json
-      site: ${{ inputs.site }}
+      site: ${{ inputs.site || 'cluster' }}
       gpu: mi355x
       framework: 0.5.22.dev20261029+g1ab008f5b0
       image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
