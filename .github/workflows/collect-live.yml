@@ -10,4 +10,5 @@ jobs:
     uses: ./.github/workflows/collect.yml
     with:
       config: .github/scripts/collection/gemm.yaml
-      runner: collect-stock
+      retries: '0'
+      site: local
