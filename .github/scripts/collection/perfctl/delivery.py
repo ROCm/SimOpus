@@ -95,7 +95,9 @@ def recipe_id(settings, profile):
     # Additional inputs of a config or external plan must also be declared here.
     paths.update(options.pop("extra_models", {}))
     cache = Path(settings["root"]) / "verified-models"
-    return fingerprint({"options": options, "models": identities(paths, cache=cache)})
+    # A model that only the sites hold has no identity here either.
+    identity = identities(held(paths), cache=cache)
+    return fingerprint({"options": options, "models": identity})
 
 
 def pack_bundle(folder, dest):

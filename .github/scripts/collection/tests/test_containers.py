@@ -116,6 +116,9 @@ def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
     for bad in ({"hub": "/data/cache"}, {"/models/hub": "cache"}, {"/a:b": "/c"}, []):
         with pytest.raises(ValueError, match="invalid model_mounts"):
             containers.sandbox(dict(settings, model_mounts=bad), "builder")
+    nested = {"/models": "/data/cache", "/models/own": "/srv/own"}
+    with pytest.raises(ValueError, match="inside another"):
+        containers.sandbox(dict(settings, model_mounts=nested), "builder")
 
 
 LIMITS = ("--cpus", "--memory", "--memory-swap", "--pids-limit")
@@ -156,7 +159,11 @@ def test_measurement_mounts_the_directory_a_site_names_above_its_models(tmp_path
             "extra": "/weights/extra",
             "same": "/weights/same",
         },
-        mounts={"/models/hub": "/data/cache", "/weights/extra": "/srv/extra"},
+        mounts={
+            "/models/hub": "/data/cache",
+            "/weights/extra": "/srv/extra",
+            "/weights/same": "/weights/same",
+        },
     )
 
     def volumes(args):
@@ -174,9 +181,11 @@ def test_measurement_mounts_the_directory_a_site_names_above_its_models(tmp_path
     ]
     # The verifier reads no model.
     assert all("/perfctl" in v for v in volumes(["bridge.py"]))
-    meta["model_paths"]["bad"] = "/models/hub/../../etc"
-    with pytest.raises(ValueError, match="invalid model path"):
-        volumes(["-m", "simopus"])
+    # A path that no mount of the site holds is never mounted from the host.
+    for bad in ("/models/hub/../../etc", "/elsewhere/model"):
+        meta["model_paths"]["bad"] = bad
+        with pytest.raises(ValueError, match="unapproved site model mount"):
+            volumes(["-m", "simopus"])
 
 
 @pytest.mark.parametrize("args", [["-m", "simopus"], ["bridge.py"]])

@@ -92,12 +92,15 @@ def hash_workers():
     return min(int(value), len(os.sched_getaffinity(0)))
 
 
-def model_files(root):
+def model_files(root, within=None):
     """List the files of a model tree in the order of their names.
 
     A link stands for the file or folder it names, as the collector reads it. A
-    snapshot of a Hugging Face cache consists of such links.
+    snapshot of a Hugging Face cache consists of such links. Where a site mounts
+    `within` for the model, a link that leads out of it would name another file
+    inside the container, or none.
     """
+    bound = None if within is None else os.path.realpath(within)
 
     def walk(folder, above):
         info = folder.stat()
@@ -109,13 +112,18 @@ def model_files(root):
                 yield from walk(entry, above | {here})
             else:
                 require(entry.is_file(), "unexpected model file")
+                require(
+                    bound is None
+                    or Path(os.path.realpath(entry)).is_relative_to(bound),
+                    "model link leaves its mount",
+                )
                 yield entry
 
     for file in sorted(walk(root, frozenset())):
         yield file, file.stat()
 
 
-def manifest(directory, *, hashes, cache=None):
+def manifest(directory, *, hashes, cache=None, within=None):
     root = Path(directory)
     require(
         root.is_absolute()
@@ -140,23 +148,56 @@ def manifest(directory, *, hashes, cache=None):
     if workers > 1:
         # Executor.map preserves manifest order even when later files finish first.
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            entries = list(pool.map(entry, model_files(root)))
+            entries = list(pool.map(entry, model_files(root, within)))
     else:
-        entries = list(map(entry, model_files(root)))
+        entries = list(map(entry, model_files(root, within)))
     require(entries, "empty model directory")
     return fingerprint(entries)
 
 
-def identities(paths, *, hashes=True, cache=None):
+def identities(paths, *, hashes=True, cache=None, within=None):
+    """Return the identity of each model directory, by role.
+
+    `within` names, for a directory, the directory a site mounts for it.
+    """
     seen = {}
     for path in set(paths.values()):
+        bound = (within or {}).get(path)
         if not hashes:
-            seen[path] = manifest(path, hashes=False)
+            seen[path] = manifest(path, hashes=False, within=bound)
             continue
-        stamp = manifest(path, hashes=False)
-        seen[path] = manifest(path, hashes=True, cache=cache)
-        require(stamp == manifest(path, hashes=False), "model changed while hashing")
+        stamp = manifest(path, hashes=False, within=bound)
+        seen[path] = manifest(path, hashes=True, cache=cache, within=bound)
+        require(
+            stamp == manifest(path, hashes=False, within=bound),
+            "model changed while hashing",
+        )
     return {role: seen[path] for role, path in paths.items()}
+
+
+def check_mounts(mounts):
+    """Require absolute directories on both sides, none of them inside another.
+
+    A mount inside another would show the container other files than the outer
+    directory holds on the host, where the models of the outer one are read.
+    """
+    require(
+        isinstance(mounts, dict)
+        and all(
+            isinstance(path, str)
+            and PurePosixPath(path).is_absolute()
+            and ":" not in path
+            and ".." not in PurePosixPath(path).parts
+            for pair in mounts.items()
+            for path in pair
+        ),
+        "invalid model_mounts",
+    )
+    roots = [PurePosixPath(root) for root in mounts]
+    require(
+        not any(a is not b and a.is_relative_to(b) for a in roots for b in roots),
+        "model_mounts name a directory inside another",
+    )
 
 
 def mount(path, mounts):
@@ -166,11 +207,11 @@ def mount(path, mounts):
     cache is named whole, because its snapshots link into folders beside them.
     """
     here = PurePosixPath(path)
-    for root in sorted(mounts or {}, key=len, reverse=True):
-        if here.is_relative_to(root):
-            # ".." would lead out of the directory the host named.
-            require(".." not in here.parts, "invalid model path")
-            return root, mounts[root]
+    # ".." would lead out of the directory the host named.
+    if ".." not in here.parts:
+        for root, local in (mounts or {}).items():
+            if here.is_relative_to(root):
+                return root, local
     return None
 
 
@@ -219,14 +260,21 @@ def verify_models(meta, mounts=None, *, cache=None, proof=None):
     paths = model_paths(meta, mounts)
     if not paths:
         return {}
-    stamps = identities(paths, hashes=False)
+    # The collector reads a model inside what the site mounts for it.
+    within = {
+        paths[role]: (mount(meta["model_paths"][role], mounts) or (None, paths[role]))[
+            1
+        ]
+        for role in paths
+    }
+    stamps = identities(paths, hashes=False, within=within)
     if proof is not None:
         require(stamps == proof, "model replica changed after admission")
     # This also applies to both worker checks, including an unchanged proof.
     expected = meta["models"]
     require(
-        identities(paths, cache=cache) == expected
-        and identities(paths, hashes=False) == stamps,
+        identities(paths, cache=cache, within=within) == expected
+        and identities(paths, hashes=False, within=within) == stamps,
         "changed model or draft contents",
     )
     return stamps

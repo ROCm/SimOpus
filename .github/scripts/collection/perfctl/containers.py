@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .build import IMAGE
 from .common import require
+from .models import check_mounts
 
 
 def run_options(role):
@@ -122,15 +123,7 @@ def sandbox(settings, role):
     require(os.getuid() != 0, "run the sandbox as a non-root user")
     # Only a build reads models: it plans against them and records their identity.
     models = settings.get("model_mounts", {}) if role == "builder" else {}
-    require(
-        isinstance(models, dict)
-        and all(
-            isinstance(path, str) and Path(path).is_absolute() and ":" not in path
-            for pair in models.items()
-            for path in pair
-        ),
-        "invalid model_mounts",
-    )
+    check_mounts(models)
     cmd = [
         "docker",
         "run",

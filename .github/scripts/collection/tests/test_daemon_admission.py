@@ -6,10 +6,12 @@ has no attempt in flight, oldest request first.
 """
 
 import hashlib
+import io
 import json
 import shutil
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -68,6 +70,8 @@ def test_settings_that_cannot_work_stop_the_daemon_at_start(station):
         dict(sites={"test": dict(site, interval=0)}),
         dict(sites={"test": dict(site, features=["teleport"])}),
         dict(sites={"test": dict(site, nodes="node1")}),
+        dict(sites={"test": dict(site, framework="")}),
+        dict(sites={"test": dict(site, image=7)}),
         dict(profiles={"tiny": {"sites": ["elsewhere"]}}),
         dict(profiles={"tiny": {"routes": {"gemm": "elsewhere"}}}),
         dict(defaults={"retries": 9}),
@@ -779,3 +783,179 @@ def test_plan_platform_uses_the_same_rules_as_explicit_options(station, field, b
 def test_invalid_sandbox_deadline_is_rejected_at_startup(station, timeout):
     with pytest.raises(ValueError, match="isolation.timeout"):
         station[0](isolation={"timeout": timeout})
+
+
+# -- the site of a direct input ---------------------------------------------
+
+JOB = dict(
+    input=dict(kind="config", name="job.yaml", text="job"), simopus_revision="v1"
+)
+IMAGES = {
+    alias: f"fixture@sha256:{mark * 64}"
+    for alias, mark in (("test", "a"), ("host", "b"))
+}
+# What each of the two sites below measures with.
+MEASURED = {
+    "test": dict(gpu="mi325x", framework="0.5.21", image=IMAGES["test"]),
+    "host": dict(gpu="mi355x", framework="0.5.22", image=IMAGES["host"]),
+}
+
+
+def two_platforms(station, tmp_path):
+    """A default site with one GPU model and a second site with another."""
+    start, site, *_ = station
+    host = second_site(site, tmp_path)
+    return start(
+        sites={
+            "test": dict(site, features=["direct"], **MEASURED["test"]),
+            "host": dict(host, features=["direct"], **MEASURED["host"]),
+        }
+    )
+
+
+def builder(monkeypatch, plans):
+    """Stand in for the isolated builder: it plans for the GPU models of `plans`."""
+    from simopus_collection_daemon import planner
+
+    asked = []
+
+    @contextmanager
+    def answer(isolation, entry, spec, files):
+        options = spec["options"]
+        asked.append(options["gpu"])
+        if options["gpu"] not in plans:
+            reason = f"JobError: no capability for {options['gpu']}"
+            yield {"error": reason}, io.BytesIO()
+            return
+        part = dict(kind="config", input="job.yaml", digest="d" * 64, gpus=2)
+        meta = dict(
+            options,
+            revision=spec["revision"],
+            tree=spec["source_pack"]["tree"],
+            recipe=spec["recipe"],
+            bundle="c" * 64,
+            parts={"job": part},
+        )
+        yield {"meta": meta, "package": {}}, io.BytesIO()
+
+    monkeypatch.setattr(planner, "exchange", answer)
+    monkeypatch.setattr(
+        planner, "receive", lambda stream, package, archive: archive.write_bytes(b"-")
+    )
+    return asked
+
+
+def test_input_that_names_no_site_goes_to_the_first_site_that_can_plan_it(
+    station, tmp_path, monkeypatch
+):
+    daemon = two_platforms(station, tmp_path)
+    asked = builder(monkeypatch, {"mi355x"})
+    admitted = daemon.handler.submit(JOB | {"request": "r1"})
+    # The default site comes first, with what it measures with.
+    fixed = resolved(daemon)
+    assert admitted["site"] == "test" and fixed["conditions"] == MEASURED["test"]
+    assert [
+        (other["site"], other["conditions"]) for other in fixed["alternatives"]
+    ] == [("host", MEASURED["host"])]
+    daemon.plan()
+    status = daemon.handler.status("r1")
+    assert (status["status"], status["site"], status["detail"]) == (
+        "ACTIVE",
+        "host",
+        None,
+    )
+    fixed = resolved(daemon)
+    assert fixed["conditions"] == MEASURED["host"] and not fixed["alternatives"]
+    assert {key: fixed[key] for key in MEASURED["host"]} == MEASURED["host"]
+    assert fixed["refused"] == ["test: JobError: no capability for mi325x"]
+    assert asked == ["mi325x", "mi355x"]
+    # The tasks follow the request to the site that took it.
+    [attempt] = daemon.dispatcher.step()
+    assert attempt["site"] == "host"
+    # A site reads its own settings only, not what the Daemon keeps about it.
+    kept = daemon.sites.client("host").config
+    assert kept["gpu"] == "mi355x" and not {"framework", "image"} & kept.keys()
+
+
+def test_input_stays_on_the_default_site_that_can_plan_it(
+    station, tmp_path, monkeypatch
+):
+    daemon = two_platforms(station, tmp_path)
+    asked = builder(monkeypatch, {"mi325x", "mi355x"})
+    daemon.handler.submit(JOB | {"request": "r1"})
+    daemon.plan()
+    status = daemon.handler.status("r1")
+    assert (status["status"], status["site"]) == ("ACTIVE", "test")
+    assert asked == ["mi325x"] and "refused" not in resolved(daemon)
+
+
+def test_input_no_site_can_plan_says_what_each_site_refused(
+    station, tmp_path, monkeypatch
+):
+    daemon = two_platforms(station, tmp_path)
+    builder(monkeypatch, set())
+    daemon.handler.submit(JOB | {"request": "r1"})
+    daemon.plan()
+    status = daemon.handler.status("r1")
+    assert status["status"] == "NEEDS_ATTENTION" and not status["tasks"]
+    assert status["detail"] == (
+        "test: JobError: no capability for mi325x; "
+        "host: JobError: no capability for mi355x"
+    )
+    # With one site to try, the refusal reads as the builder gave it.
+    daemon.handler.submit(JOB | {"request": "r2", "site": "host"})
+    daemon.plan()
+    assert daemon.handler.status("r2")["detail"] == "JobError: no capability for mi355x"
+
+
+def test_input_that_names_its_place_or_its_gpu_is_not_moved(station, tmp_path):
+    daemon = two_platforms(station, tmp_path)
+    plan = dict(platform=dict(gpu="mi355x", framework_build="0.5.22+built"))
+    stated = dict(kind="plan", name="plan.json", text=json.dumps(plan))
+    for number, (given, site, conditions) in enumerate(
+        (
+            # A named site measures with what that site states.
+            ({"site": "host"}, "host", MEASURED["host"]),
+            ({"site": "test"}, "test", MEASURED["test"]),
+            # A node belongs to the default site.
+            ({"node": "node1"}, "test", MEASURED["test"]),
+            # A named GPU model leaves the sites that measure it.
+            ({"gpu": "mi355x"}, "host", MEASURED["host"]),
+            # So does the platform of a complete plan, which also fixes the build.
+            (
+                {"input": stated},
+                "host",
+                MEASURED["host"] | {"framework": "0.5.22+built"},
+            ),
+            # What the caller states wins over what the site measures with.
+            (
+                {"site": "host", "framework": "0.5.23", "image": IMAGES["test"]},
+                "host",
+                dict(gpu="mi355x", framework="0.5.23", image=IMAGES["test"]),
+            ),
+        )
+    ):
+        ident = f"r{number}"
+        daemon.handler.submit(JOB | given | {"request": ident})
+        fixed = resolved(daemon, ident)
+        assert (fixed["site"], fixed["conditions"]) == (site, conditions), given
+        assert "alternatives" not in fixed, given
+    with pytest.raises(ValueError, match="no site measures mi300x"):
+        daemon.handler.submit(JOB | {"request": "none", "gpu": "mi300x"})
+
+
+def test_sites_that_measure_with_the_same_are_one_choice(station, tmp_path):
+    start, site, *_ = station
+    host = second_site(site, tmp_path)
+    daemon = start(
+        sites={
+            "test": dict(site, features=["direct"]),
+            "host": dict(host, features=["direct"]),
+        },
+        defaults=dict(gpu="mi355x", framework="0.5.22"),
+    )
+    daemon.handler.submit(JOB | {"request": "r1"})
+    fixed = resolved(daemon)
+    # Neither entry states a framework or an image: both read the defaults.
+    assert fixed["conditions"] == dict(gpu="mi355x", framework="0.5.22")
+    assert fixed["site"] == "test" and "alternatives" not in fixed

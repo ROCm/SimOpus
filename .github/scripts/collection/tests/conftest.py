@@ -232,7 +232,11 @@ def local(bundle, part, scratch, output):
     output.mkdir(parents=True)
 
     publish(output / "intent.json", intent)
-    return execute(bundle, scratch, output, intent, site={"backend": "manual"})
+    # Whoever runs a bundle by hand names its models where they are.
+    here = {path: path for path in meta.get("model_paths", {}).values()}
+    return execute(
+        bundle, scratch, output, intent, site={"backend": "manual"}, mounts=here
+    )
 
 
 def staged(lab, part="gemm", **fields):

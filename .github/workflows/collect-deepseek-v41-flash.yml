@@ -1,41 +1,17 @@
 # Collect the speculative worker segments of DeepSeek V4.1 Flash over the grid
-# of its family: the complete plans below, one for each tensor-parallel size.
-# The collecting machine holds the weights and shows them where the plans name
-# the checkpoint.
+# of its family, at TP2 and TP4: the job file below. The collecting machine
+# holds the weights and shows them where the job names the checkpoint.
 #
-# A complete plan belongs to one GPU model and one framework build, which the
-# jobs name with the image of that build. These values and the site reach a
-# Collection Daemon and mean nothing without one. Name a site that has the GPU
-# where the default site of the Daemon has another. The Daemon divides each
-# plan by cached prefix and measures the parts side by side.
+# A Collection Daemon divides the job into one task for each Engine size and
+# cached prefix, and chooses the site that measures them. Without a Daemon
+# the collect command takes a job of one Engine size, and refuses this one.
 name: Collect DeepSeek V4.1 Flash
 on:
   workflow_dispatch:
-    inputs:
-      site:
-        description: With a Collection Daemon, the site for all tasks
-        type: string
-  # Validation branch only: GitHub starts a manual workflow from the default
-  # branch alone. A push gives no input, so the site is named below.
-  push:
-    branches: [ci/collection-daemon-live]
-    paths: [.github/workflows/collect-deepseek-v41-flash.yml]
 permissions:
   contents: read
 jobs:
-  tp2:
+  collect:
     uses: ./.github/workflows/collect.yml
     with:
-      plan: .github/scripts/collection/jobs/deepseek-v41-flash-tp2.json
-      site: ${{ inputs.site || 'cluster' }}
-      gpu: mi355x
-      framework: 0.5.22.dev20261029+g1ab008f5b0
-      image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
-  tp4:
-    uses: ./.github/workflows/collect.yml
-    with:
-      plan: .github/scripts/collection/jobs/deepseek-v41-flash-tp4.json
-      site: ${{ inputs.site || 'cluster' }}
-      gpu: mi355x
-      framework: 0.5.22.dev20261029+g1ab008f5b0
-      image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
+      config: .github/scripts/collection/jobs/deepseek-v41-flash.yaml

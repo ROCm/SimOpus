@@ -155,6 +155,11 @@ def test_flash_family_becomes_twelve_tasks_and_one_merged_delivery(
     daemon, gpu = direct
     src = Path(source).resolve()
     rev = git(src, "rev-parse", "HEAD")
+    # Both sites hold the two models where the profile names them.
+    gpu["model_mounts"] = {
+        str(tmp_path / role): str(tmp_path / role) for role in ("target", "draft")
+    }
+    daemon.cfg["sites"]["test"]["model_mounts"] = gpu["model_mounts"]
     host = dict(
         gpu, root=str(tmp_path / "host"), scratch=str(tmp_path / "host-scratch")
     )
@@ -319,6 +324,59 @@ def test_job_with_several_launches_runs_as_tasks_and_merges(direct, monkeypatch)
     for source in manifest["tasks"]:
         kept = daemon.paths.task("ops", source["task"])
         assert digest(kept) == source["digest"]
+
+
+def test_job_of_two_engine_sizes_goes_to_the_site_whose_gpu_plans_it(direct, tmp_path):
+    """One job and no site named: the Daemon divides it and finds its site."""
+    daemon, site = direct
+    models = tmp_path / "models"
+    checkpoint = models / "flash"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "config.json").write_text("{}")
+    # The builder may read the model, and the second site shows it to a collector.
+    builder = dict(root=str(tmp_path / "builder"), inputs={"models": [str(models)]})
+    (tmp_path / "builder.json").write_text(json.dumps(builder))
+    daemon.cfg["sites"]["other"] = dict(
+        daemon.cfg["sites"]["test"],
+        root=str(tmp_path / "other"),
+        scratch=str(tmp_path / "other-scratch"),
+        model_mounts={str(models): str(models)},
+    )
+    # The default site measures a GPU model on which SimOpus supports no model.
+    daemon.cfg["sites"]["test"]["gpu"] = "mi325x"
+    entry = {
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "collections": ["dspark_segments"],
+        "grid": {
+            "batch_size": [1],
+            "prefill_prefix_len": [0, 4096],
+            "prefill_extend_len": [256],
+            "tp_size": [2, 4],
+        },
+        "checkpoint": str(checkpoint),
+    }
+    job = tmp_path / "flash.json"
+    job.write_text(json.dumps({"schema_version": 3, "collect": {"flash": entry}}))
+    daemon.handler.submit(submitted("config", job) | {"request": "sizes"})
+    daemon.round()
+    status = daemon.handler.status("sizes")
+    assert (status["status"], status["site"]) == ("ACTIVE", "other"), status
+    label = "deepseek-v4-1-flash-dspark_segments"
+    # An Engine for each size and cached prefix, each a site job of its own.
+    assert {task["task"]: task["gpus"] for task in status["tasks"]} == {
+        f"00-tp2-prefix-0-{label}": 2,
+        f"01-tp2-prefix-4096-{label}": 2,
+        f"02-tp4-prefix-0-{label}": 4,
+        f"03-tp4-prefix-4096-{label}": 4,
+    }
+    assert {(task["site"], task["status"]) for task in status["tasks"]} == {
+        ("other", "QUEUED")
+    }
+    fixed = daemon.store.get_request("sizes")["resolved"]
+    assert (fixed["gpu"], fixed["conditions"]["gpu"]) == ("mi355x", "mi355x")
+    (refused,) = fixed["refused"]
+    assert refused.startswith("test: ") and "mi325x" in refused
+    assert not Path(daemon.cfg["sites"]["test"]["root"]).joinpath("attempts").exists()
 
 
 def test_profile_build_survives_source_loss_and_refuses_changed_inputs(
