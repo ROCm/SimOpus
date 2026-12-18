@@ -290,20 +290,57 @@ takes one config, full plan or approved profile and a source revision.
 
 The daemon divides a submitted job or plan into tasks, and its sites
 measure as many of them side by side as they hold GPUs for. A task is one
-start of a measured target: an operator sweep, the rank group of each size
-of a collective, an Engine. Nothing smaller is a task. An Engine loads the
-model once and then serves every run point that needs this Engine, so
-what its requests ask, how many a forward holds, how long their prompts
-are and how much of them the cache already holds, never divides a task.
-One Engine has one tensor-parallel size: a job of two sizes is two tasks,
-is measured as tasks only, and the Engine of each task has the size of
-its run points.
+site job. The division follows these rules:
+
+1. The work of a job is first divided by the number of GPUs it needs:
+   the GPUs, not the tensor-parallel size and not the Collection. Work
+   for the same number of GPUs is one task, which starts its processes,
+   Engines and servers one after the other.
+2. The work of eight GPUs and the work of one GPU is not divided further.
+3. Neither is the work of four GPUs or of two that is expected to end
+   within ten minutes.
+4. Other work of four GPUs becomes two tasks of nearly equal work. Where
+   it cannot be two such tasks, it becomes three.
+5. Other work of two GPUs becomes four tasks of nearly equal work. Where
+   it cannot be four such tasks, it becomes five, six or seven.
+6. A job becomes ten tasks at most.
+7. Tasks go out in the order of the GPUs they need: those of eight GPUs
+   first, then those of four, of two and of one.
+
+Two tasks of four GPUs and four tasks of two each fill a node of eight
+GPUs and end at about the same time. Work for another number of GPUs is
+one task, and so is work of two or four GPUs that has fewer run points
+than tasks to become, or for whose tasks rule 6 leaves no room: work of
+more GPUs is divided first.
+
+Work that is divided further is cut where it stands: each task takes the
+run points that follow those of the task before, in the order a start
+measures them. The prefixes of an Engine's run points grow in that order
+and a request keeps its prompt from run point to run point, so an Engine
+prefills the longest prefix of its own run points only. Every task loads
+the model for itself. One Engine has one tensor-parallel size: a job of
+two sizes is measured as tasks only, and the Engine of a task has the
+size of its run points.
+
+What work is expected to take is an estimate from what collections took:
+330 seconds until an Engine or a server measures its first run point and
+12 seconds a run point, 30 seconds and one second for other work, and
+one second for every 40000 tokens an Engine prefills. Tasks are of nearly
+equal work while the longest is expected to take at most a quarter more
+than the shortest. Where no number of tasks of rule 4 or 5 gives such
+tasks, the work becomes the number that comes nearest. The estimate
+orders work and limits nothing. A task states it as `seconds`, beside
+its `gpus` and run `points`, and its name says what it holds:
+`02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is the third task of
+its job, the first of four that share the work of two GPUs.
 
 The division is checked against the whole: the tasks together list and
 measure exactly what the input does, each under the same launch apart
-from the size of its Engine. An input that fails the check is one task. The daemon merges the PerfDBs of all
-tasks into the one it delivers. Set `max_in_flight` of a site entry to
-bound how many attempts the site holds at a time.
+from the size of its Engine. An input that fails the check is one task.
+An input that is one task is measured as it was submitted. The daemon
+merges the PerfDBs of all tasks into the one it delivers. Set
+`max_in_flight` of a site entry to bound how many attempts the site holds
+at a time.
 
 A request that names a site, a node or routes is measured there. Any other
 direct input is offered to the default site first and then to the other

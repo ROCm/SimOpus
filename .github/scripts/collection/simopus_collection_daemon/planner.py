@@ -1,9 +1,9 @@
 """Planner: turn a newly admitted request of Queue A into tasks of Queue B.
 
 The bundle fixes what is measured. It is either already staged at a site, or
-built for the pinned commit in the isolated environment. Splitting into one
-task per launch happens inside that build, with the pinned SimOpus itself.
-The Daemon only reads the resulting description.
+built for the pinned commit in the isolated environment. Dividing a job into
+tasks happens inside that build, with the pinned SimOpus itself. The Daemon
+only reads the resulting description.
 """
 
 import re

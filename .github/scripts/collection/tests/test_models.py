@@ -38,9 +38,8 @@ def with_models(lab, tmp_path, *, config_file=False):
             entries.insert(0, ["config.json", digest(config)])
         meta["models"][role] = sha_of(entries)
         meta["model_paths"][role] = str(model)
-    meta["checkpoint"] = meta["model_paths"]["target/model"]
     launch = dict(
-        checkpoint={"model": meta["checkpoint"]},
+        checkpoint={"model": meta["model_paths"]["target/model"]},
         engine_arguments={"speculative_draft_model_path": meta["model_paths"]["draft"]},
     )
     cli = root / "lib/simopus.py"
@@ -419,10 +418,10 @@ def test_profile_of_a_model_that_only_sites_hold_has_a_recipe(lab, tmp_path):
     (model / "weights").write_bytes(b"fixture")
     settings = {
         "root": str(tmp_path / "builder"),
-        "profiles": {"tiny": {"family": True, "checkpoint": "/node-local/model"}},
+        "profiles": {"tiny": {"extra_models": {"target/tiny": "/node-local/model"}}},
     }
     away = recipe_id(settings, "tiny")
-    settings["profiles"]["tiny"]["extra_models"] = {"draft": str(model)}
+    settings["profiles"]["tiny"]["extra_models"] = {"target/tiny": str(model)}
     held = recipe_id(settings, "tiny")
     (model / "weights").write_bytes(b"changed")
     assert len({away, held, recipe_id(settings, "tiny")}) == 3

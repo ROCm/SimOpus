@@ -197,7 +197,6 @@ def test_docker_host_placement(tmp_path, monkeypatch):
     monkeypatch.setenv("SIMOPUS_COLLECTION_DEVICES", "/dev/kfd,/dev/dri/renderD128")
     meta = dict(
         image="fixture@sha256:" + "a" * 64,
-        checkpoint=None,
         runtime="docker",
         backend="slurm",
         placement={"cpus": "2-5", "numa": 1},

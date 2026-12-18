@@ -127,6 +127,7 @@ def planned_parts(planned):
             "kind": "plan",
             "gpus": spec["gpus"],
             "points": spec["points"],
+            "seconds": spec["seconds"],
         }
         for key, spec in planned["parts"].items()
     }
@@ -147,11 +148,8 @@ def prepare(
     *,
     config=None,
     plan=None,
-    family=False,
     gpu="mi355x",
     framework="0.5.22",
-    checkpoint=None,
-    draft=None,
     gpus=None,
     image=None,
     captured,
@@ -159,25 +157,15 @@ def prepare(
     model_cache=None,
     split=False,
 ):
-    """Build a bundle. With split, a job or plan becomes one part per launch."""
+    """Build a bundle. With split, a job or plan becomes one part per task."""
     source, output = source.resolve(), output.resolve()
-    require(sum(map(bool, (config, plan, family))) == 1, "choose one input")
+    require(sum(map(bool, (config, plan))) == 1, "choose one input")
     require(not output.exists(), "bundle already exists")
-    require(not family or checkpoint, "use an absolute checkpoint path")
-    require(
-        not draft or (family and Path(draft).is_absolute()),
-        "draft requires a family and an absolute path",
-    )
     # The planner states the devices of each launch. One number cannot.
     require(
         not plan or split or gpus is not None,
         "supply --gpus for an external complete plan",
     )
-    if checkpoint:
-        require(
-            Path(checkpoint).is_absolute() and ":" not in checkpoint,
-            "use an absolute checkpoint path",
-        )
     if image:
         require(
             re.fullmatch(IMAGE, image),
@@ -296,7 +284,6 @@ with closing(sqlite3.connect(path)) as db:
                     gpu,
                     framework,
                     argument,
-                    *([draft] if draft else []),
                 ],
                 cwd=tmp,
                 env=environment(root, tmp),
@@ -314,58 +301,29 @@ with closing(sqlite3.connect(path)) as db:
             planner.check_returncode()
             return json.loads(planner.stdout)
 
-        runtime_env = {}
-        note = None
-        if family:
-            planned = inspect("family", checkpoint)
-            parts = planned_parts(planned)
-            runtime_env = planned["runtime_env"]
-            require(
-                all(
-                    k.startswith(
-                        (
-                            "AITER_",
-                            "GPU_",
-                            "HSA_",
-                            "PYTHONNOUSERSITE",
-                            "ROCM_",
-                            "SGLANG_",
-                            "TORCH_",
-                            "TRITON_",
-                        )
-                    )
-                    and re.fullmatch("[A-Z_0-9]+", k)
-                    and isinstance(v, str)
-                    for k, v in runtime_env.items()
-                ),
-                "unsupported launch environment",
-            )
-        else:
-            kind = "config" if config else "plan"
-            job = config or plan
-            path = "job" + job.suffix
-            shutil.copyfile(job, root / path)
-            planned = inspect("split-" + kind if split else kind, root / path)
-            needed = planned["gpus"]
-            require(
-                gpus is None or gpus == needed, "requested devices differ from the job"
-            )
-            parts = {name(job.stem): {"input": path, "kind": kind, "gpus": needed}}
-            note = planned.get("split")
-            if "parts" in planned:
-                launches = planned_parts(planned)
-                if all(
-                    keeps_models(root, planned["launch"], spec)
-                    for spec in launches.values()
-                ):
-                    parts = launches
-                else:
-                    # A site would measure such a part and then reject its result.
-                    shutil.rmtree(root / "plans")
-                    note = "a launch on GPUs would lose the draft model of the bundle"
-                    if "whole" in planned:
-                        # The collect command would refuse the input as one part.
-                        raise InputError(planned["whole"])
+        kind = "config" if config else "plan"
+        job = config or plan
+        path = "job" + job.suffix
+        shutil.copyfile(job, root / path)
+        planned = inspect("split-" + kind if split else kind, root / path)
+        needed = planned["gpus"]
+        require(gpus is None or gpus == needed, "requested devices differ from the job")
+        parts = {name(job.stem): {"input": path, "kind": kind, "gpus": needed}}
+        note = planned.get("split")
+        if "parts" in planned:
+            launches = planned_parts(planned)
+            if all(
+                keeps_models(root, planned["launch"], spec)
+                for spec in launches.values()
+            ):
+                parts = launches
+            else:
+                # A site would measure such a part and then reject its result.
+                shutil.rmtree(root / "plans")
+                note = "a launch on GPUs would lose the draft model of the bundle"
+                if "whole" in planned:
+                    # The collect command would refuse the input as one part.
+                    raise InputError(planned["whole"])
         require(parts, "empty plan")
         for spec in parts.values():
             require(
@@ -382,19 +340,13 @@ with closing(sqlite3.connect(path)) as db:
             # The input names a model this builder may not read. Trying again
             # cannot change that, so it is a verdict on the input.
             raise InputError("undeclared model files")
-        require(
-            not checkpoint or checkpoint in paths.values(),
-            "checkpoint outside the model plan",
-        )
         meta = dict(
             tree=captured["source_pack"]["tree"],
             recipe=captured["recipe"],
-            runtime_env=runtime_env,
             revision=revision,
             image=image,
             gpu=gpu,
             framework=framework,
-            checkpoint=checkpoint,
             model_paths=paths,
             models=identities(held(paths), cache=model_cache),
             parts=parts,

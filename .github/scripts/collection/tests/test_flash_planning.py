@@ -24,49 +24,6 @@ def checkpoint(tmp_path):
     return str(folder)
 
 
-@pytest.mark.parametrize("framework", ["0.5.22", "0.5.21"])
-def test_family_engine_settings_by_tp(tmp_path, checkpoint, framework):
-    draft = tmp_path / "draft"
-    draft.mkdir()
-    (draft / "config.json").write_text("{}")
-    root = tmp_path / "bundle"
-    prepare(
-        Path(source),
-        root,
-        family=True,
-        framework=framework,
-        checkpoint=checkpoint,
-        draft=str(draft),
-    )
-    meta = inspect_bundle(root)
-    assert meta["model_paths"]["draft"] == str(draft)
-    assert bool(meta["runtime_env"]) == (framework == "0.5.21")
-    for spec in meta["parts"].values():
-        launch = read(root / spec["input"])["launch"]
-        engine = launch["engine_arguments"]
-        tp = spec["gpus"]
-        if not tp:
-            assert not engine and launch["timeout"] is None
-            continue
-        assert engine["tp_size"] == tp
-        assert engine["speculative_draft_model_path"] == str(draft)
-        assert launch["timeout"] == 43200
-        assert engine["chunked_prefill_size"] == 16384
-        if framework == "0.5.21":
-            # The InferenceX release keeps the same server settings at both sizes.
-            assert engine["cuda_graph_max_bs_decode"] == 64
-            assert engine["watchdog_timeout"] == 3600
-            expected = (64, 0.8, 2048)
-        else:
-            assert engine["kv_cache_dtype"] == "fp8_e4m3"
-            expected = {2: (64, 0.8, 2048), 4: (32, 0.7, 1024)}[tp]
-        assert (
-            engine["max_running_requests"],
-            engine["mem_fraction_static"],
-            engine["swa_prefix_tails"],
-        ) == expected
-
-
 @pytest.mark.parametrize(
     "collections,gpus",
     [(["server_prompt"], 0), (["server_prompt", "dspark_segments"], 2)],
@@ -110,7 +67,7 @@ FLASH = JOBS / "deepseek-v41-flash.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 
 
-def test_job_of_the_repository_is_one_task_for_each_engine_size(tmp_path):
+def test_job_of_the_repository_is_two_tasks_of_four_gpus_and_four_of_two(tmp_path):
     """One job of both Engine sizes, which names a snapshot no build host holds."""
     import yaml
 
@@ -118,10 +75,21 @@ def test_job_of_the_repository_is_one_task_for_each_engine_size(tmp_path):
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=FLASH, image=image, split=True)
     meta = inspect_bundle(root)
-    # An Engine of two GPUs and one of four: each loads the model once and takes
-    # every run point of its size, whatever prefix its requests have cached.
-    expected = {f"00-tp2-{LABEL}": (2, 657), f"01-tp4-{LABEL}": (4, 590)}
+    # Two Engines of four GPUs, then four of two: either fill a node of eight.
+    # An Engine takes the run points that follow those of the Engine before, and
+    # the longer the prefixes it prefills, the fewer of them.
+    expected = {
+        f"00-4gpu-1of2-{LABEL}": (4, 310),
+        f"01-4gpu-2of2-{LABEL}": (4, 280),
+        f"02-2gpu-1of4-{LABEL}": (2, 186),
+        f"03-2gpu-2of4-{LABEL}": (2, 178),
+        f"04-2gpu-3of4-{LABEL}": (2, 160),
+        f"05-2gpu-4of4-{LABEL}": (2, 133),
+    }
     assert built["parts"] == list(expected)
+    # The tasks of a size are expected to take the same time, in minutes.
+    minutes = [round(meta["parts"][key]["seconds"] / 60) for key in expected]
+    assert minutes == [68, 68, 43, 43, 43, 43]
     job = yaml.safe_load(FLASH.read_text())
     for key, (size, points) in expected.items():
         spec = meta["parts"][key]
@@ -189,8 +157,8 @@ def flash_job(path, checkpoint, sizes, **job):
     return path
 
 
-def test_run_points_of_one_engine_size_are_one_task(tmp_path, checkpoint):
-    """What the requests ask of an Engine never starts another Engine."""
+def test_work_of_a_few_minutes_is_one_task_for_each_engine_size(tmp_path, checkpoint):
+    """Six run points behind one load of the model are no work to divide."""
     config = flash_job(tmp_path / "flash.json", checkpoint, [2])
     root = tmp_path / "bundle"
     image = "fixture@sha256:" + "a" * 64
@@ -200,14 +168,17 @@ def test_run_points_of_one_engine_size_are_one_task(tmp_path, checkpoint):
     assert built["parts"] == ["flash"]
     (spec,) = inspect_bundle(root)["parts"].values()
     assert (spec["gpus"], spec["kind"]) == (2, "config")
-    # The same job with a second Engine size is one task more, not one per prefix.
+    # The same job with a second Engine size is one task more: that of four
+    # GPUs first.
     both = flash_job(tmp_path / "both.json", checkpoint, [2, 4])
     built = prepare(
         Path(source), tmp_path / "both", config=both, image=image, split=True
     )
-    assert built["parts"] == [f"00-tp2-{LABEL}", f"01-tp4-{LABEL}"]
+    assert built["parts"] == [f"00-4gpu-{LABEL}", f"01-2gpu-{LABEL}"]
     parts = inspect_bundle(tmp_path / "both")["parts"].values()
-    assert [(spec["gpus"], spec["points"]) for spec in parts] == [(2, 6), (4, 6)]
+    assert [(spec["gpus"], spec["points"]) for spec in parts] == [(4, 6), (2, 6)]
+    # 330 seconds to load the model, 12 a run point and 8192 tokens to prefill.
+    assert {spec["seconds"] for spec in parts} == {402}
 
 
 def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does(

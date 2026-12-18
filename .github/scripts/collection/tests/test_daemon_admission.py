@@ -2,7 +2,7 @@
 
 Admission pins a request once, the Planner publishes its tasks
 in one step, and the Dispatcher records an intent for every task that
-has no attempt in flight, oldest request first.
+has no attempt in flight: most GPUs first, then the oldest request.
 """
 
 import hashlib
@@ -203,7 +203,7 @@ INVALID = [
     {"request": 7},
     {"input": None},
     {"input": "tiny"},
-    {"input": {"kind": "family", "name": "tiny"}},
+    {"input": {"kind": "bundle", "name": "tiny"}},
     {"input": {"kind": "profile"}},
     {"input": {"kind": "profile", "name": "../tiny"}},
     {"input": {"kind": "profile", "name": "tiny", "text": "job"}},
@@ -694,6 +694,32 @@ def test_site_limit_holds_tasks_back_in_the_order_of_admission(station):
         assert daemon.handler.status(active)["status"] == "READY"
     assert order == names
     assert len(folders(site)) == 3
+
+
+def test_tasks_go_out_in_the_order_of_the_gpus_they_need(station, monkeypatch):
+    """Eight GPUs before four, two and one, and then the request that came first."""
+    start, site, rev, _ = station
+    path = Path(site["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    meta = read(path)
+    gemm = meta["parts"].pop("gemm")
+    # The bundle lists its parts in another order than the Daemon gives them out.
+    meta["parts"] = {f"of{gpus}": dict(gemm, gpus=gpus) for gpus in (1, 8, 2, 4)}
+    path.write_text(json.dumps(meta))
+    daemon = start()
+    for request in ("first", "second"):
+        daemon.handler.submit(TINY | {"request": request})
+    with site_calls(monkeypatch) as calls:
+        daemon.round()
+    named = {
+        entry["attempt"]: (request, entry["task"])
+        for request in ("first", "second")
+        for entry in daemon.handler.status(request)["tasks"]
+    }
+    assert [named[attempt] for action, attempt in calls if action == "submit"] == [
+        (request, f"of{gpus}")
+        for gpus in (8, 4, 2, 1)
+        for request in ("first", "second")
+    ]
 
 
 def test_requests_advance_side_by_side(station):

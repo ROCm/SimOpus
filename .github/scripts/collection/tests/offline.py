@@ -52,7 +52,6 @@ def check_installation(meta, settings, mounts):
 def command(root, work, meta, args):
     if meta.get("backend") == "manual" and not meta["image"]:
         env = worker.environment(root, work)
-        env.update(meta.get("runtime_env", {}))
         env.update(
             SIMOPUS_PERFDB_DIR=str(work),
             SIMOPUS_SCRATCH_DIR=str(work / "scratch"),

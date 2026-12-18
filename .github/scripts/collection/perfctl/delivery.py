@@ -91,9 +91,8 @@ def recipe_id(settings, profile):
         if key in options:
             path = Path(options[key])
             options[key] = [path.name, digest(path)]
-    paths = {k: options[k] for k in ("checkpoint", "draft") if options.get(k)}
-    # Additional inputs of a config or external plan must also be declared here.
-    paths.update(options.pop("extra_models", {}))
+    # The models a config or an external plan names are declared here.
+    paths = options.pop("extra_models", {})
     cache = Path(settings["root"]) / "verified-models"
     # A model that only the sites hold has no identity here either.
     identity = identities(held(paths), cache=cache)
@@ -204,9 +203,6 @@ def builder(settings, source, out):
                     )
                     options = dict(settings["profiles"][profile])
                     allowed = set(options.pop("extra_models", {}).values())
-                    allowed.update(
-                        options[k] for k in ("checkpoint", "draft") if options.get(k)
-                    )
                     for k in ("config", "plan"):
                         if k in options:
                             options[k] = Path(options[k])

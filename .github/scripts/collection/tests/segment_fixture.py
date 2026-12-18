@@ -1,4 +1,4 @@
-"""Write synthetic DSpark segments for a complete release part using the pinned SDK."""
+"""Write synthetic DSpark segments for the plan of a part using the pinned SDK."""
 
 import json
 import sys
