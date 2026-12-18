@@ -234,7 +234,7 @@ VRAM and at least 1 GiB of unexplained VRAM. A scan cannot reserve a GPU.
 | `limits.tmpfs` | Runtime default | Bound writable `/tmp` on the read-only root. A runtime gives it half of the host memory |
 | `limits.cpus`, `limits.pids` | No limit | CPU and process limits for direct sites and Docker sandboxes |
 | `limits.memory` | No limit | Memory limit for direct sites and Docker sandboxes |
-| `shm_size` | `8g` | Site container shared memory size. Null leaves it to the runtime |
+| `shm_size` | `8g` | Site container shared memory size. Null leaves it to the runtime. Podman gets it as a writable mount of its own, which its read-only root would not have |
 
 Nothing is limited unless a setting names a limit. A memory limit of a
 direct site also covers the pages used in the temporary filesystem and in
