@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from .common import digest, name, publish, read, require, sha, sync
-from .models import identities, inputs
+from .models import approved, held, identities, inputs
 
 HELPERS = Path(__file__).parent
 
@@ -375,7 +375,7 @@ with closing(sqlite3.connect(path)) as db:
             # A draft without a target or an unreadable server argument is in
             # the input itself. Building again cannot change it.
             raise InputError(str(error)) from error
-        if allowed_models is not None and not set(paths.values()) <= allowed_models:
+        if allowed_models is not None and not approved(paths.values(), allowed_models):
             # The input names a model this builder may not read. Trying again
             # cannot change that, so it is a verdict on the input.
             raise InputError("undeclared model files")
@@ -393,7 +393,7 @@ with closing(sqlite3.connect(path)) as db:
             framework=framework,
             checkpoint=checkpoint,
             model_paths=paths,
-            models=identities(paths, cache=model_cache),
+            models=identities(held(paths), cache=model_cache),
             parts=parts,
             files=inventory(root),
         )

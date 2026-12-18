@@ -79,33 +79,32 @@ def resource_limits(settings, *, batch=False):
     if settings.get("runtime") == "podman":
         options.append("--read-only-tmpfs=false")
 
-    def size(key, default):
-        value = limits.get(key, default)
+    def size(key):
+        value = limits[key]
         require(
             isinstance(value, str) and re.fullmatch("[1-9][0-9]*[kmgKMG]", value),
             f"invalid {key} limit",
         )
         return value
 
-    options.append(
-        f"--tmpfs=/tmp:rw,exec,nosuid,nodev,size={size('tmpfs', '12g')},mode=1777"
-    )
+    # Nothing is limited unless the settings say so. The runtime then sizes the
+    # temporary filesystem itself, by default to half of the host memory.
+    bound = f",size={size('tmpfs')}" if "tmpfs" in limits else ""
+    options.append(f"--tmpfs=/tmp:rw,exec,nosuid,nodev{bound},mode=1777")
     if batch:
         require(limits.keys() <= {"tmpfs"}, "use scheduler limits for batch jobs")
         return options
-    cpus, pids = limits.get("cpus", 8), limits.get("pids", 1024)
-    require(
-        type(cpus) is int and cpus > 0 and type(pids) is int and pids > 0,
-        "invalid CPU or process limit",
-    )
-    memory = size("memory", "32g")
-    return [
-        *options,
-        f"--cpus={cpus}",
-        f"--memory={memory}",
-        f"--memory-swap={memory}",
-        f"--pids-limit={pids}",
-    ]
+    for key, flag in (("cpus", "--cpus"), ("pids", "--pids-limit")):
+        if key in limits:
+            require(
+                type(limits[key]) is int and limits[key] > 0,
+                "invalid CPU or process limit",
+            )
+            options.append(f"{flag}={limits[key]}")
+    if "memory" in limits:
+        memory = size("memory")
+        options += [f"--memory={memory}", f"--memory-swap={memory}"]
+    return options
 
 
 CLEANUP_SECONDS = 60
@@ -121,6 +120,17 @@ def sandbox(settings, role):
     timeout = int(os.environ["SIMOPUS_COLLECTION_TIMEOUT"])
     require(timeout > CLEANUP_SECONDS, "allow time for container cleanup")
     require(os.getuid() != 0, "run the sandbox as a non-root user")
+    # Only a build reads models: it plans against them and records their identity.
+    models = settings.get("model_mounts", {}) if role == "builder" else {}
+    require(
+        isinstance(models, dict)
+        and all(
+            isinstance(path, str) and Path(path).is_absolute() and ":" not in path
+            for pair in models.items()
+            for path in pair
+        ),
+        "invalid model_mounts",
+    )
     cmd = [
         "docker",
         "run",
@@ -131,6 +141,11 @@ def sandbox(settings, role):
         f"{environment}:/builder:ro",
         "-v",
         f"{release}:/code:ro",
+        *(
+            argument
+            for root, local in sorted(models.items())
+            for argument in ("-v", f"{local}:{root}:ro")
+        ),
         "-e",
         "PATH=/builder/bin:/usr/bin:/bin",
         "-e",

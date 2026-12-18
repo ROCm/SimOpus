@@ -29,7 +29,7 @@ from .common import (
 )
 from .containers import bounded_run, managed, resource_limits, run_options, stop_process
 from .delivery import MAX_DATABASE, MAX_INPUT
-from .models import fingerprint, inputs, verify_models
+from .models import fingerprint, inputs, mount, verify_models
 
 LOG_LIMIT = 1 << 20
 VERIFY_TIMEOUT = 120
@@ -252,6 +252,18 @@ def validate(path, meta, job, spec, result):
     return plan, fingerprint([list(row[1:]) for row in stacks])
 
 
+def idle_devices(check, devices, count):
+    """Choose the first idle GPUs of a shared site, or None while too few are idle."""
+    chosen = ["/dev/kfd"]
+    for device in devices:
+        if device != "/dev/kfd" and gpu_idle(check, ["/dev/kfd", device]):
+            chosen.append(device)
+            if len(chosen) > count:
+                # Several scans took their time: look at all of them together.
+                return chosen if count == 1 or gpu_idle(check, chosen) else None
+    return None
+
+
 def gpu_idle(check, devices):
     # Exit 1 means occupied. A failed check cannot authorize a launch.
     try:
@@ -271,9 +283,10 @@ def gpu_idle(check, devices):
 
 
 def wall_time(site):
-    if site.get("backend") != "direct":
+    """Return the seconds a direct site gives one collection, or None without a limit."""
+    minutes = site.get("minutes")
+    if site.get("backend") != "direct" or minutes is None:
         return None
-    minutes = site.get("minutes", 15)
     require(type(minutes) is int and 0 < minutes <= 10080, "invalid direct minutes")
     return 60 * minutes
 
@@ -444,9 +457,14 @@ def command(root, work, meta, args):
                     "--cpuset-mems=" + str(placement["numa"]),
                 ]
             )
-        for path in sorted(set(meta.get("model_paths", {}).values())):
-            require(not Path(path).is_relative_to("/perfctl"), "reserved model path")
-            cmd += ["-v", f"{meta.get('mounts', {}).get(path, path)}:{path}:ro"]
+        shown = {}
+        for path in meta.get("model_paths", {}).values():
+            # A site may mount a directory above the model, where its links lead.
+            inside, local = mount(path, meta.get("mounts")) or (path, path)
+            require(not Path(inside).is_relative_to("/perfctl"), "reserved model path")
+            shown[inside] = local
+        for inside, local in sorted(shown.items()):
+            cmd += ["-v", f"{local}:{inside}:ro"]
     for key, value in env.items():
         if key != "PATH":
             cmd += ["-e", f"{key}={value}"]
@@ -487,6 +505,7 @@ class CollectionTimeout(subprocess.TimeoutExpired):
 
 
 def collect(cmd, env, work, dest, seconds):
+    """Run the collector to its end, to a direct site's cancellation or to its limit."""
     deadline = time.monotonic() + seconds if seconds is not None else None
     with (
         (work / "stdout").open("wb") as out,
@@ -497,10 +516,8 @@ def collect(cmd, env, work, dest, seconds):
         ) as proc,
     ):
         try:
-            if deadline is None:
-                return proc.wait()
-            while proc.poll() is None:
-                remaining = deadline - time.monotonic()
+            while True:
+                remaining = 1 if deadline is None else deadline - time.monotonic()
                 if remaining <= 0:
                     raise CollectionTimeout(cmd, seconds)
                 if (dest / "cancel.json").exists():
@@ -509,7 +526,6 @@ def collect(cmd, env, work, dest, seconds):
                     return proc.wait(timeout=min(remaining, 1))
                 except subprocess.TimeoutExpired:
                     continue
-            return proc.returncode
         finally:
             # Stop the client before forced removal, including on SIGTERM.
             stop_process(proc, group=True)
@@ -764,7 +780,7 @@ def _execute(
     direct = meta["backend"] == "direct"
     meta["runtime"] = site.get("runtime", "podman")
     meta["limits"] = site.get("limits", {})
-    meta["minutes"] = site.get("minutes", 15)
+    meta["minutes"] = site.get("minutes")
     meta["inherit_slurm_cgroup"] = site.get("inherit_slurm_cgroup", False)
     # Use only reviewed site settings for engine overrides and supplementary groups.
     meta["engine_env"] = site.get("engine_env", {})
@@ -858,12 +874,20 @@ def _execute(
                 raise
             try:
                 if direct and site.get("isolated") is False:
-                    # Keep the claim and the slot while the shared GPU is busy.
-                    # No started fence or scratch exists until the scan succeeds.
-                    while not gpu_idle(site["idle_check"], site["devices"]):
+                    # Keep the claim and the slot while too few shared GPUs are
+                    # idle. No started fence or scratch exists until the scan
+                    # succeeds. The measurement gets the GPUs it needs, no more.
+                    while not (
+                        chosen := idle_devices(
+                            site["idle_check"], site["devices"], spec["gpus"]
+                        )
+                    ):
                         if direct and (dest / "cancel.json").exists():
                             return fail("cancelled before measurement", retryable=False)
                         time.sleep(2)
+                    cmd, env = command(
+                        root, work, dict(measurement, devices=chosen), args
+                    )
             except ValueError as error:
                 return fail(str(error), retryable=False)
             if direct and (dest / "cancel.json").exists():

@@ -34,7 +34,7 @@ from .common import (
     sync,
 )
 from .delivery import BundleTransferError, header, install, send, ssh
-from .models import identities, verify_models
+from .models import approved, identities, verify_models
 from .worker import (
     RUNTIMES,
     approved_image,
@@ -171,8 +171,10 @@ class Site:
         )
         require(meta["gpu"] == self.config["gpu"], "wrong site GPU class")
         require(
-            set(meta.get("model_paths", {}).values())
-            <= self.config.get("model_mounts", {}).keys(),
+            approved(
+                meta.get("model_paths", {}).values(),
+                self.config.get("model_mounts", {}),
+            ),
             "unapproved site model mount",
         )
         gpus = meta["parts"][part]["gpus"]
@@ -212,8 +214,10 @@ class Site:
     def check_shared_gpu(self, gpus):
         check = self.config.get("idle_check")
         devices = self.config.get("devices")
+        count = self.config.get("gpu_count")
         require(
-            self.config.get("gpu_count") == gpus == 1
+            type(count) is int
+            and 1 <= gpus <= count
             and self.config.get("runtime") == "docker"
             and self.verification_runtime() == "docker"
             and isinstance(check, str)
@@ -222,9 +226,9 @@ class Site:
             and os.access(check, os.X_OK)
             and isinstance(devices, list)
             and all(isinstance(d, str) for d in devices),
-            "shared direct workers require one GPU, pinned Docker and an idle check",
+            "shared direct workers require GPUs, pinned Docker and an idle check",
         )
-        check_rocm_devices(devices, 1)
+        check_rocm_devices(devices, count)
 
     def folder(self, attempt):
         require(re.fullmatch("[a-f0-9]{32}", attempt), "invalid attempt")

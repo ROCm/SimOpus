@@ -23,8 +23,9 @@ def test_workers_use_distinct_container_names_for_every_launch(tmp_path, runtime
     assert all("--label=io.simopus.collection=ci" in cmd for cmd in commands)
 
 
+@pytest.mark.parametrize("seconds", [30, None])
 def test_cancel_forces_removal_even_when_the_container_ignores_term(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, seconds
 ):
     # Simulate a runtime whose service outlives the client and ignores TERM.
     runtime = tmp_path / "docker"
@@ -52,7 +53,8 @@ esac
         tmp_path, tmp_path, dict(image=IMAGE, runtime="docker"), ["-m", "simopus"]
     )
     assert any(x.startswith("--name=") for x in cmd)
-    assert worker.collect(cmd, env, tmp_path, tmp_path, 30) != 0
+    # A collection without a time limit is cancelled all the same.
+    assert worker.collect(cmd, env, tmp_path, tmp_path, seconds) != 0
     assert (tmp_path / "removed").exists() and not (tmp_path / "alive").exists()
 
 
@@ -80,6 +82,101 @@ def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
     assert 0 < int(cmd[cmd.index("KILL") + 1]) < kwargs["timeout"] < 300
     assert cleanup == ["docker", "rm", "--force", cmd[2].split("=", 1)[1]]
     assert role in cmd and Path(cmd[-1]).name == "builder.json"
+    assert "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777" in cmd
+    assert not any(x.split("=")[0] in LIMITS for x in cmd)
+
+
+@pytest.mark.parametrize("role", ["builder", "merger"])
+def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
+    tmp_path, monkeypatch, role
+):
+    from perfctl import containers
+
+    commands = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_: commands.append(cmd) or subprocess.CompletedProcess(cmd, 0),
+    )
+    monkeypatch.setenv("SIMOPUS_COLLECTION_TIMEOUT", "300")
+    settings = {
+        "image": IMAGE,
+        "environment": str(tmp_path),
+        "limits": {"memory": "6g", "tmpfs": "2g"},
+        "model_mounts": {"/models/hub": "/data/cache", "/models/own": "/srv/own"},
+    }
+    containers.sandbox(settings, role)
+    cmd = commands[0]
+    shown = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-v"][2:]
+    built = ["/data/cache:/models/hub:ro", "/srv/own:/models/own:ro"]
+    assert shown == (built if role == "builder" else [])
+    assert cmd.index(IMAGE) > max(i for i, x in enumerate(cmd) if x == "-v")
+    assert "--memory=6g" in cmd and "--cpus=8" not in cmd
+    assert "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777" in cmd
+    for bad in ({"hub": "/data/cache"}, {"/models/hub": "cache"}, {"/a:b": "/c"}, []):
+        with pytest.raises(ValueError, match="invalid model_mounts"):
+            containers.sandbox(dict(settings, model_mounts=bad), "builder")
+
+
+LIMITS = ("--cpus", "--memory", "--memory-swap", "--pids-limit")
+
+
+@pytest.mark.parametrize("args", [["-m", "simopus"], ["bridge.py"]])
+def test_nothing_is_limited_unless_the_site_says_so(tmp_path, args):
+    meta = dict(
+        image=IMAGE,
+        backend="direct",
+        runtime="docker",
+        devices=["/dev/kfd", "/dev/dri/renderD128"],
+    )
+    cmd, _ = worker.command(tmp_path, tmp_path / "work", meta, args)
+    assert "--read-only" in cmd
+    assert "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777" in cmd
+    assert not any(x.split("=")[0] in LIMITS for x in cmd)
+    assert worker.wall_time(meta) is None
+    assert worker.wall_time(dict(meta, minutes=3)) == 180
+    assert worker.wall_time(dict(meta, backend="slurm", minutes=3)) is None
+    # Each limit stands alone.
+    cmd, _ = worker.command(
+        tmp_path, tmp_path / "work", dict(meta, limits={"memory": "6g"}), args
+    )
+    assert {"--memory=6g", "--memory-swap=6g"} <= set(cmd)
+    assert not any(x.split("=")[0] in ("--cpus", "--pids-limit") for x in cmd)
+
+
+def test_measurement_mounts_the_directory_a_site_names_above_its_models(tmp_path):
+    meta = dict(
+        image=IMAGE,
+        backend="direct",
+        runtime="docker",
+        devices=["/dev/kfd", "/dev/dri/renderD128"],
+        model_paths={
+            "target/tiny": "/models/hub/models--lab--tiny/snapshots/01",
+            "draft": "/models/hub/models--lab--draft/snapshots/02",
+            "extra": "/weights/extra",
+            "same": "/weights/same",
+        },
+        mounts={"/models/hub": "/data/cache", "/weights/extra": "/srv/extra"},
+    )
+
+    def volumes(args):
+        job = str(tmp_path / "job.yaml")
+        cmd, _ = worker.command(tmp_path, tmp_path / "work", meta, [*args, job])
+        # The job is still named as the container sees the bundle.
+        assert cmd[-1] == "/perfctl/bundle/job.yaml"
+        return [cmd[i + 1] for i, x in enumerate(cmd) if x == "-v"]
+
+    # The whole cache once, so that the links of both snapshots lead somewhere.
+    assert [v for v in volumes(["-m", "simopus"]) if "/perfctl" not in v] == [
+        "/data/cache:/models/hub:ro",
+        "/srv/extra:/weights/extra:ro",
+        "/weights/same:/weights/same:ro",
+    ]
+    # The verifier reads no model.
+    assert all("/perfctl" in v for v in volumes(["bridge.py"]))
+    meta["model_paths"]["bad"] = "/models/hub/../../etc"
+    with pytest.raises(ValueError, match="invalid model path"):
+        volumes(["-m", "simopus"])
 
 
 @pytest.mark.parametrize("args", [["-m", "simopus"], ["bridge.py"]])

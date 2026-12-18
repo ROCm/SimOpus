@@ -116,19 +116,35 @@ sandbox uses a new tmpfs each time and stops before the daemon deadline.
 | `runtime` | `docker` | The example supports Docker only |
 | `image` | Required | Locally available digest-pinned image with Git and GNU timeout |
 | `environment` | Required | Read-only directory with `bin/python`, `bin/uv`, dependencies and `builder.json` |
-| `limits` | See container limits | CPU, memory, process and temporary storage caps |
+| `model_mounts` | Empty | Model directory of a job, or a directory above it, to the local directory a build reads there |
+| `limits` | No limits | CPU, memory, process and temporary storage caps |
 
 | Name in builder or merger settings | Default | Meaning |
 | --- | --- | --- |
 | `root` | Required | Private writable directory inside the sandbox |
 | `inputs` | Disabled | Enable direct inputs in the builder |
-| `inputs.models` | Empty | Approved paths to read-only model replicas |
+| `inputs.models` | Empty | Approved model directories as a job names them, or directories above them |
 | `profiles` | None | Builder map from profile to fixed inputs, GPU, framework, image and declared model paths |
 
-The supplied sandbox mounts no models. It can build model-independent
-inputs only. Use `{"root":"/tmp/work","inputs":{"models":[]}}` in
-`builder.json`. Model-bound builds require a different isolated command
-that mounts the approved replicas read-only.
+A job names a model by the path of its directory in the measuring
+container. List that path, or a directory above it, under `inputs.models`
+of `builder.json`, and name it in the `model_mounts` of the sites that
+hold the model. With `{"root":"/tmp/work","inputs":{"models":[]}}` a
+build accepts model-independent inputs only.
+
+A build records the content identity of a model it is shown: mount the
+model in the sandbox with `model_mounts`. Every site then reads its own
+replica before it accepts a submission, before the measurement and after
+it, and refuses other content. That takes a replica with the same files on
+the build host, on the host of the site gateway and on every node. A
+model the build is not shown is named by its path alone. Nothing reads it
+then but the collector, so only the nodes that measure need to hold it.
+
+A link in a model directory is read as the file or folder it names. A
+snapshot of a Hugging Face cache links into folders beside it. Name the
+root of the cache in `model_mounts`, so that the links lead to their
+files inside the container too. A job then names the snapshot below that
+root.
 
 ## Site settings
 
@@ -158,7 +174,7 @@ to `site.json`.
 | `verification_runtime` | Site runtime | Container runtime used during recovery |
 | `profiles` | No automatic profiles | Approved names. If omitted, preinstalled profiles remain available |
 | `direct_inputs` | False | Allow submitted configs and plans |
-| `model_mounts` | Empty | Bundle model path to local read-only replica path |
+| `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there |
 | `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
 | `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
 | `engine_env` | Empty | Allowed measurement engine overrides listed below |
@@ -168,16 +184,19 @@ to `site.json`.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `isolated` | Required | True on a dedicated machine, false for shared single-GPU operation |
+| `isolated` | Required | True on a dedicated machine, false on a machine shared with other users |
 | `direct_node`, `devices` | Required on both | Local node identifier and list of assigned device paths |
 | `idle_check` | Required on shared sites only | Absolute path to an executable that receives the selected device paths |
-| `minutes` | 15 | Wall time per direct worker step. Verification also has a two-minute cap |
+| `minutes` | No limit | Wall time of one collection. Verification has a two-minute cap |
 
-A shared site requires Docker for measurement and recovery, one GPU,
-`/dev/kfd` and its render device. The detached worker runs the idle check
-under the slot lock just before measurement. Exit 0 allows launch, 1
-means busy and other exit codes indicate an error. Busy devices and scan
-timeouts keep the same attempt waiting until idle or cancelled.
+A shared site requires Docker for measurement and recovery, `/dev/kfd`
+and one render device for each of its `gpu_count` GPUs. A measurement gets
+as many of them as it needs and sees no other. The detached worker
+chooses them under the slot lock just before measurement: the first
+devices of the list for which the idle check exits 0. Exit 1 means busy
+and other exit codes indicate an error. While too few devices are idle,
+or a scan times out, the same attempt waits until idle or cancelled. The
+site still measures one attempt at a time.
 
 The supplied `allocated-devices.py` samples the selected GPUs three times
 when passed device paths. It checks engine activity, KFD queues, per-process
@@ -211,15 +230,16 @@ VRAM and at least 1 GiB of unexplained VRAM. A scan cannot reserve a GPU.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `limits.tmpfs` | `12g` | Bound writable `/tmp` on the read-only root |
-| `limits.cpus`, `limits.pids` | 8, 1024 | CPU and process limits for direct sites and Docker sandboxes |
-| `limits.memory` | `32g` | Memory limit for direct sites and Docker sandboxes |
+| `limits.tmpfs` | Runtime default | Bound writable `/tmp` on the read-only root. A runtime gives it half of the host memory |
+| `limits.cpus`, `limits.pids` | No limit | CPU and process limits for direct sites and Docker sandboxes |
+| `limits.memory` | No limit | Memory limit for direct sites and Docker sandboxes |
 | `shm_size` | `8g` | Site container shared memory size. Null leaves it to the runtime |
 
-On direct sites, the 32 GiB limit also covers pages used in the 12 GiB
-temporary filesystem and 8 GiB shared memory mount. Large models may need
-a higher limit. On Slurm, use scheduler CPU and memory limits. Only
-`limits.tmpfs` applies there.
+Nothing is limited unless a setting names a limit. A memory limit of a
+direct site also covers the pages used in the temporary filesystem and in
+the shared memory mount, and the pages of weights the collector has read.
+On Slurm, use scheduler CPU and memory limits. Only `limits.tmpfs`
+applies there.
 
 ## Commands
 

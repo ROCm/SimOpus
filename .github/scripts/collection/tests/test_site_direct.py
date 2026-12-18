@@ -331,6 +331,28 @@ def test_batch_site_claims_direct_input_after_its_own_checks(
 
 
 @pytest.mark.parametrize("ssh", [False, True])
+def test_model_of_the_site_alone_is_claimed_without_being_read(
+    queue, lab, tmp_path, monkeypatch, ssh
+):
+    """Only a compute node may hold the weights: the gateway opens none of them."""
+    cfg, site, _, _ = queue
+    snapshot = "/models/hub/models--lab--tiny/snapshots/01"
+    (tmp_path / "built").rename(tmp_path / "first")
+    (tmp_path / "package.tar").unlink()
+    intent, archive, built = forwarded(
+        tmp_path, lab[2], image=IMAGE, model_paths={"target/tiny": snapshot}
+    )
+    assert built["models"] == intent["models"] == {}
+    # The directory the site names is on its compute nodes, not on this host.
+    site["model_mounts"] = {"/models/hub": str(tmp_path / "node-local")}
+    gateway(cfg, site, tmp_path, monkeypatch, ssh)
+    client = Client(cfg["sites"]["test"])
+    assert submit(client, intent, archive) == {"state": "QUEUED", "job": "77"}
+    folder = Site(site).folder(intent["attempt"])
+    assert (folder / "claimed").is_dir() and read(folder / "models.json") == {}
+
+
+@pytest.mark.parametrize("ssh", [False, True])
 @pytest.mark.parametrize(
     "policy,reason",
     [

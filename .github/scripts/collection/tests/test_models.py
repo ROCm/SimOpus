@@ -207,9 +207,144 @@ def test_checkpoint_digest_tracks_bytes_and_relative_names_only(lab, tmp_path):
     assert identities(paths) == meta["models"]
     (copy / "weights.bin").rename(copy / "other.bin")
     assert identities(paths) != meta["models"]
-    (copy / "link").symlink_to(copy / "other.bin")
-    with pytest.raises(ValueError):
+    # A link is a file of the tree, with the bytes of the file it names.
+    (copy / "other.bin").rename(tmp_path / "blob")
+    (copy / "weights.bin").symlink_to(tmp_path / "blob")
+    assert identities(paths) == meta["models"]
+    (copy / "other.bin").symlink_to("weights.bin")
+    assert identities(paths) != meta["models"]
+
+
+def cached_model(cache):
+    """Build a model as a Hugging Face cache keeps it, and return its snapshot."""
+    snapshot = cache / "models--lab--tiny/snapshots/0123abcd"
+    (snapshot / "encoding").mkdir(parents=True)
+    files = {
+        "config.json": b"{}",
+        "model-00001-of-00002.safetensors": b"first shard",
+        "model-00002-of-00002.safetensors": b"second shard",
+        "encoding/tokens.json": b"[]",
+    }
+    for number, (name, content) in enumerate(files.items()):
+        # A snapshot links to the blobs of its model, which link to the shared blobs.
+        shared = cache / "blobs" / f"{number:02x}" / f"blob{number}"
+        shared.parent.mkdir(parents=True, exist_ok=True)
+        shared.write_bytes(content)
+        own = cache / "models--lab--tiny/blobs" / f"blob{number}"
+        own.parent.mkdir(exist_ok=True)
+        own.symlink_to(Path("../../blobs") / shared.relative_to(cache / "blobs"))
+        link = snapshot / name
+        link.symlink_to(Path(os.path.relpath(own, link.parent)))
+    return snapshot
+
+
+def test_cache_snapshot_of_links_is_the_model_its_files_are(tmp_path):
+    from perfctl.models import identities
+
+    snapshot = cached_model(tmp_path / "cache")
+    copy = tmp_path / "copy"
+    shutil.copytree(snapshot, copy)
+    assert not any(file.is_symlink() for file in copy.rglob("*"))
+    linked = {"target/tiny": str(snapshot)}
+    assert identities(linked) == identities({"target/tiny": str(copy)})
+    stamps = identities(linked, hashes=False)
+    # Another blob under the same name is another model, and another stamp.
+    blob = tmp_path / "cache/blobs/01/blob1"
+    blob.rename(blob.with_name("kept"))
+    blob.write_bytes(b"other shard")
+    assert identities(linked) != identities({"target/tiny": str(copy)})
+    assert identities(linked, hashes=False) != stamps
+
+
+def test_model_folder_link_is_read_as_the_folder_it_names(tmp_path):
+    from perfctl.models import identities
+
+    plain, linked, shared = (tmp_path / name for name in ("plain", "linked", "shared"))
+    for root in (plain / "tokenizer", shared, linked):
+        root.mkdir(parents=True)
+    for folder in (plain / "tokenizer", shared):
+        (folder / "vocabulary").write_bytes(b"tokens")
+    for root in (plain, linked):
+        (root / "config.json").write_bytes(b"{}")
+    (linked / "tokenizer").symlink_to(shared, target_is_directory=True)
+    paths = {"target/tiny": str(linked)}
+    assert identities(paths) == identities({"target/tiny": str(plain)})
+    # The directory a job names may be a link itself.
+    alias = tmp_path / "alias"
+    alias.symlink_to(linked, target_is_directory=True)
+    assert identities({"target/tiny": str(alias)}) == identities(paths)
+    (shared / "again").symlink_to(linked, target_is_directory=True)
+    with pytest.raises(ValueError, match="model folder links to itself"):
         identities(paths)
+    (shared / "again").unlink()
+    (shared / "gone").symlink_to(tmp_path / "missing")
+    with pytest.raises(ValueError, match="unexpected model file"):
+        identities(paths)
+
+
+def test_model_a_build_was_not_shown_is_named_but_never_read(tmp_path, monkeypatch):
+    shown, away = tmp_path / "shown", tmp_path / "away"
+    shown.mkdir()
+    (shown / "weights").write_bytes(b"fixture")
+    paths = {"target/tiny": str(shown), "draft": str(away)}
+    assert models.held(paths) == {"target/tiny": str(shown)}
+    identity = models.identities(models.held(paths))
+    meta = dict(model_paths=paths, models=identity, image="fixture")
+    stamps = models.verify_models(meta)
+    assert stamps.keys() == {"target/tiny"}
+    assert models.verify_models(meta, proof=stamps) == stamps
+    # A site keeps both elsewhere, and checks the one whose identity is recorded.
+    replica = tmp_path / "replica"
+    shutil.copytree(shown, replica)
+    mounts = {str(shown): str(replica), str(away): str(tmp_path / "node-local")}
+    assert models.verify_models(meta, mounts).keys() == {"target/tiny"}
+    (replica / "weights").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed model or draft contents"):
+        models.verify_models(meta, mounts)
+    # Without any recorded identity no file of a model is opened.
+    monkeypatch.setattr(models, "manifest", lambda *_, **__: pytest.fail("read"))
+    assert models.verify_models(dict(meta, models={}), mounts) == {}
+    with pytest.raises(ValueError, match="unbound model identity"):
+        models.verify_models(dict(meta, models={"other": "0" * 64}))
+    with pytest.raises(ValueError, match="model remapping needs a container"):
+        models.verify_models(dict(meta, models={}, image=None), mounts)
+
+
+MOUNTS = {"/models/hub": "/data/cache", "/models/hub/own": "/srv/own", "/m": "/w"}
+
+
+@pytest.mark.parametrize(
+    "path,local",
+    [
+        ("/models/hub", "/data/cache"),
+        ("/models/hub/models--lab--tiny/snapshots/01", None),
+        ("/models/hub/own", "/srv/own"),
+        ("/models/hub/own/tiny", "/srv/own/tiny"),
+        ("/m", "/w"),
+        ("/models/hubs/tiny", "/models/hubs/tiny"),
+        ("/models", "/models"),
+        ("/elsewhere/models/hub", "/elsewhere/models/hub"),
+    ],
+)
+def test_site_names_a_model_directory_or_one_above_it(path, local):
+    if local is None:
+        local = "/data/cache/models--lab--tiny/snapshots/01"
+    known = local != path
+    assert models.replica(path, MOUNTS) == local
+    assert models.approved([path], MOUNTS) is known
+    assert models.approved(["/m", path], list(MOUNTS)) is known
+    assert (models.mount(path, MOUNTS) is not None) is known
+    assert models.replica(path, None) == models.replica(path, {}) == path
+    assert not models.approved([path], [])
+
+
+def test_model_path_cannot_leave_the_directory_a_site_names():
+    for path in ("/models/hub/../../etc", "/models/hub/own/.."):
+        with pytest.raises(ValueError, match="invalid model path"):
+            models.replica(path, MOUNTS)
+        with pytest.raises(ValueError, match="invalid model path"):
+            models.approved([path], MOUNTS)
+    assert models.approved([], MOUNTS) and models.approved([], [])
 
 
 def test_preverified_models_do_not_reread_weights_on_submission(
