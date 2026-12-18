@@ -17,6 +17,15 @@ import pytest
 WORKFLOW = Path(".github/workflows/collect.yml")
 SITES = WORKFLOW.with_name("collect-sites.yml")
 CANCEL = WORKFLOW.with_name("collect-cancel.yml")
+# The workflows that collect job files, and the files of each.
+JOBS = Path(".github/scripts/collection/jobs")
+CALLERS = {
+    WORKFLOW.with_name("collect-gemm.yml"): [JOBS / "gemm.yaml"],
+    WORKFLOW.with_name("collect-deepseek-v41-flash.yml"): [
+        JOBS / "deepseek-v41-flash-tp2.json",
+        JOBS / "deepseek-v41-flash-tp4.json",
+    ],
+}
 # Each input that only a Collection Daemon reads, and the variable that carries it.
 HINTS = {
     "site": "SIMOPUS_COLLECTION_SITE",
@@ -588,6 +597,54 @@ def test_cancel_workflow_passes_real_client_parser(run, ident, task, attempt, va
     assert (cancel.task, cancel.attempt) == (task or None, attempt or None)
 
 
+@pytest.mark.parametrize("caller", CALLERS)
+def test_collection_of_job_files_only_calls_the_collect_workflow(caller):
+    import json
+
+    import yaml
+    from simopus_collection_daemon import client
+
+    config = yaml.load(caller.read_text(), Loader=yaml.BaseLoader)
+    # Started by hand, with what the checkout of the called workflow needs.
+    assert config["on"].keys() == {"workflow_dispatch"}
+    assert config["permissions"] == {"contents": "read"}
+    # What the form offers is an input of the collect workflow for a Daemon,
+    # described in its words, and is passed on under its name.
+    offered = (config["on"]["workflow_dispatch"] or {}).get("inputs", {})
+    called = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    known = called["on"]["workflow_dispatch"]["inputs"]
+    assert set(offered) <= set(HINTS)
+    assert all(offered[name] == known[name] for name in offered)
+    files = []
+    for job in config["jobs"].values():
+        assert job.keys() == {"uses", "with"} and job["uses"] == f"./{WORKFLOW}"
+        passed = dict(job["with"])
+        ((kind, path),) = [
+            (k, passed.pop(k)) for k in ("config", "plan") if k in passed
+        ]
+        files.append(Path(path))
+        # The file is in the checkout, and a Collection Daemon keeps its name.
+        assert files[-1].is_file() and files[-1].parent == JOBS
+        assert client.input_name(files[-1], kind) == files[-1].name
+        assert set(offered) <= set(passed) <= set(HINTS)
+        for name, value in passed.items():
+            assert (value == "${{ inputs.%s }}" % name) == (name in offered)
+        if kind == "plan":
+            # A complete plan is collected on its own platform alone.
+            platform = json.loads(files[-1].read_text())["platform"]
+            assert passed["gpu"] == platform["gpu"]
+            assert passed["framework"] == platform["framework_build"]
+            assert re.fullmatch(r"[a-z0-9./-]+@sha256:[0-9a-f]{64}", passed["image"])
+    assert files == CALLERS[caller]
+
+
+def test_job_file_of_a_grid_is_a_job_the_collect_command_reads():
+    config = pytest.importorskip("simopus.cli.collector.jobs.config")
+    (job,) = CALLERS[WORKFLOW.with_name("collect-gemm.yml")]
+    command, _ = config.parse_command(["--config", str(job)])
+    assert command.job().collect
+
+
 def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     import yaml
 
@@ -598,6 +655,7 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
         str(WORKFLOW),
         str(SITES),
         str(CANCEL),
+        *map(str, CALLERS),
         str(workflow),
     } <= set(config["on"]["pull_request"]["paths"])
     assert config["permissions"] == {"contents": "read"}

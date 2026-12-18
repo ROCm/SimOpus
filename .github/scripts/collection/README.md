@@ -378,6 +378,17 @@ SimOpus depends on. With a daemon it needs no GPU and no framework.
 `collect-cancel.yml` cancels a request or a named task and attempt. Both
 invoke the installed client.
 
+`collect-gemm.yml` and `collect-deepseek-v41-flash.yml` collect the files
+of `jobs/` through `collect.yml`. The model workflow collects the grid of
+the family as two complete plans, one for each tensor-parallel size,
+which `jobs/deepseek_v41_flash.py` writes. A complete plan belongs to one
+GPU model and one framework build, so the workflow names both with the
+image of that build, and takes the site that has the GPU as its input.
+The plans name the checkpoint as the collecting machine shows it, a
+snapshot below `/models/hub`. Mount the root of the Hugging Face cache
+that holds the snapshot there, with `model_mounts` where a daemon
+collects.
+
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
 the operator CLI. Give the runners that collect the `collect` label. A
