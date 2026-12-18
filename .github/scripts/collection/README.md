@@ -329,10 +329,11 @@ one second for every 40000 tokens an Engine prefills. Tasks are of nearly
 equal work while the longest is expected to take at most a quarter more
 than the shortest. Where no number of tasks of rule 4 or 5 gives such
 tasks, the work becomes the number that comes nearest. The estimate
-orders work and limits nothing. A task states it as `seconds`, beside
-its `gpus` and run `points`, and its name says what it holds:
-`02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is the third task of
-its job, the first of four that share the work of two GPUs.
+orders work and limits nothing. The bundle of a job states it for each
+task as `seconds`, beside its `gpus` and run `points`. The name of a task
+says what it holds: `02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is
+the third task of its job, the first of four that share the work of two
+GPUs.
 
 The division is checked against the whole: the tasks together list and
 measure exactly what the input does, each under the same launch apart
@@ -433,16 +434,13 @@ SimOpus depends on. With a daemon it needs no GPU and no framework.
 invoke the installed client.
 
 `collect-gemm.yml` and `collect-deepseek-v41-flash.yml` each call
-`collect.yml` once and pass it nothing but a job file of `jobs/`. Into
-which tasks the job is divided, and which site measures them with which
-framework and image, is the daemon's decision. The model workflow
-collects the grid of the family at TP2 and TP4 as one job, which
-`jobs/deepseek_v41_flash.py` writes from the scan points of the family.
-The collect command itself takes a job of one Engine size, so this job
-needs a daemon. The job names the checkpoint as the collecting machine
-shows it, a snapshot below `/models/hub`. Mount the root of the Hugging
-Face cache that holds the snapshot there, with `model_mounts` where a
-daemon collects.
+`collect.yml` once and pass it nothing but a job file of `jobs/`. A job
+file says what to collect and nothing else. Into which tasks the job is
+divided, and which site measures them with which framework and image, is
+the daemon's decision. The job of the model names the checkpoint as the
+collecting machine shows it, a snapshot below `/models/hub`. Mount the
+root of the Hugging Face cache that holds the snapshot there, with
+`model_mounts` where a daemon collects.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
