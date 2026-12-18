@@ -8,6 +8,10 @@
 name: Collect DeepSeek V4.1 Flash
 on:
   workflow_dispatch:
+  # Validation branch only: GitHub starts a manual workflow from the default branch alone.
+  push:
+    branches: [ci/collection-daemon-live]
+    paths: [.github/workflows/collect-deepseek-v41-flash.yml]
 permissions:
   contents: read
 jobs:
