@@ -140,8 +140,8 @@ def test_site_without_opt_in_refuses_before_any_claim(direct):
     assert (folder / "rejected.json").is_file() and not (folder / "claimed").exists()
 
 
-def test_job_with_several_launches_runs_as_tasks_and_merges(direct, monkeypatch):
-    """One task per launch, each its own site job, merged back into one PerfDB."""
+def test_job_of_several_gpu_counts_runs_as_tasks_and_merges(direct, monkeypatch):
+    """One task for each GPU count, each its own site job, merged into one PerfDB."""
     from test_split_planning import cpu_launches
 
     daemon, site = direct
@@ -151,14 +151,14 @@ def test_job_with_several_launches_runs_as_tasks_and_merges(direct, monkeypatch)
     status = daemon.handler.status("ops")
     tasks = {task["task"]: task for task in status["tasks"]}
     assert status["status"] == "ACTIVE"
+    # The collective of two ranks, and the two sweeps of one GPU together.
     assert {key: task["gpus"] for key, task in tasks.items()} == {
-        "00-generic-allreduce": 2,
-        "01-generic-ffn_block": 1,
-        "02-generic-gemm": 1,
+        "00-2gpu-generic-allreduce": 2,
+        "01-1gpu-generic-ffn_block-and-1-more": 1,
     }
     # Every task was submitted on its own. Nothing waits for another task.
     assert all(task["status"] == "QUEUED" for task in tasks.values())
-    assert len({task["attempt"] for task in tasks.values()}) == 3
+    assert len({task["attempt"] for task in tasks.values()}) == 2
     cpu_launches(monkeypatch)
     for task in tasks.values():
         assert Site(site).work(task["attempt"])["state"] == "SEALED"
@@ -173,7 +173,7 @@ def test_job_with_several_launches_runs_as_tasks_and_merges(direct, monkeypatch)
     assert digest(path) == entry["digest"]
     assert rows(path, "pragma foreign_key_check") == []
     assert rows(path, "select count(*), count(distinct invocation_id) from run") == [
-        (3, 3)
+        (2, 2)
     ]
     for table, count in (("gemm", 8), ("ffn_block", 2), ("allreduce", 2)):
         assert rows(path, f"select count(*) from {table}") == [(count,)]
@@ -188,7 +188,7 @@ def test_job_with_several_launches_runs_as_tasks_and_merges(direct, monkeypatch)
         )
     ]
     assert [source["task"] for source in manifest["tasks"]] == sorted(tasks)
-    assert len(manifest["merge"]["inputs"]) == 3
+    assert len(manifest["merge"]["inputs"]) == 2
     # The accepted task databases are still there, untouched by the merge.
     for source in manifest["tasks"]:
         kept = daemon.paths.task("ops", source["task"])
@@ -240,11 +240,11 @@ def test_job_of_two_engine_sizes_goes_to_the_site_whose_gpu_plans_it(direct, tmp
     daemon.round()
     status = daemon.handler.status("sizes")
     assert (status["status"], status["site"]) == ("ACTIVE", "other"), status
-    # An Engine for each size, each a site job of its own. The two cached
-    # prefixes of a size are asked of one Engine.
+    # An Engine for each size, each a site job of its own: work of a few
+    # minutes is not divided once more.
     assert {task["task"]: task["gpus"] for task in status["tasks"]} == {
-        f"00-tp2-{LABEL}": 2,
-        f"01-tp4-{LABEL}": 4,
+        f"00-4gpu-{LABEL}": 4,
+        f"01-2gpu-{LABEL}": 2,
     }
     assert {(task["site"], task["status"]) for task in status["tasks"]} == {
         ("other", "QUEUED")
@@ -275,8 +275,8 @@ def test_job_of_two_engine_sizes_is_two_tasks_and_one_merged_delivery(
     tasks = {task["task"]: task for task in status["tasks"]}
     assert status["status"] == "ACTIVE", status
     assert {key: task["gpus"] for key, task in tasks.items()} == {
-        f"00-tp2-{LABEL}": 2,
-        f"01-tp4-{LABEL}": 4,
+        f"00-4gpu-{LABEL}": 4,
+        f"01-2gpu-{LABEL}": 2,
     }
     assert all(task["status"] == "QUEUED" for task in tasks.values())
     resolved = daemon.store.get_request("sizes")["resolved"]

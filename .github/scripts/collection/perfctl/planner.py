@@ -82,9 +82,9 @@ def identity(point):
 def launches(routed):
     """List what is started apart, in plan order: work, unit, run points.
 
-    A part is one start of a measured target: one process, one Engine, one load of
-    a model. The collect command executes each group of Task.starts() as a unit
-    of its own, and Engines of two sizes are two starts.
+    One start is one process, one Engine or one server. The collect command
+    executes each group of Task.starts() as a unit of its own, and Engines of two
+    sizes are two starts.
     """
     return [
         (index, unit, group)
@@ -99,11 +99,8 @@ def engine_starts(unit, points):
     """Divide the run points of an Engine Collection by the size of their Engine.
 
     One Engine has one tensor-parallel size. The collect command refuses run
-    points of two sizes, so a job of both is measured as one part for each size or
-    not at all, and each part names the size of its Engine. Nothing else divides
-    the points: how many requests a forward holds, how long their prompts are and
-    how much of them the cache already holds is asked of the Engine that runs,
-    and starting another Engine for it would only load the model again.
+    points of two sizes, so a job of both is measured as tasks or not at all, and
+    a task names the size of its Engine.
     """
     if unit.collection.task.kind != "engine" or not all(
         type(point.inputs.get("tp_size")) is int for point in points
@@ -193,11 +190,171 @@ def assign(plan, routed, found):
     return chosen
 
 
-def part_launch(launch, defaults, task):
-    """Keep the launch parameters this task reads. Upstream refuses the others."""
+# The work of a job is divided by the GPUs it needs. The work of four GPUs and
+# that of two is divided once more, into this many tasks of nearly equal work:
+# the first number that gives such tasks. Two tasks of four GPUs and four of two
+# fill a node of eight. The work of any other number of GPUs is one task.
+SHARES = {4: (2, 3), 2: (4, 5, 6, 7)}
+# Work expected to end within these seconds is not divided once more.
+SMALL = 600
+# A job becomes this many tasks at most.
+MOST = 10
+# Tasks are of nearly equal work while the longest is expected to take at most
+# this many times the shortest.
+NEARLY = 1.25
+# What work is expected to take, in seconds: a start before its first run point
+# and a run point after it, by kind of task. An Engine and a server load a model
+# first. These are what collections of DeepSeek V4.1 Flash took on MI355X at
+# TP2. They order work and tell minutes from hours: nothing is limited by them.
+START = {"engine": 330, "server": 330}
+POINT = {"engine": 12, "server": 12}
+OTHER = (30, 1)
+# Tokens a second at which an Engine prefills the prompts its forwards start from.
+PREFILL = 40000
+
+
+class Expected:
+    """Seconds a task is expected to take: its starts, run points and prefilled prompts."""
+
+    def __init__(self, seconds=0.0, start=None, cached=()):
+        self.seconds, self.start, self.cached = seconds, start, list(cached)
+
+    def with_point(self, start, kind, point):
+        """Return what the task is expected to take with one more run point."""
+        if start == self.start:
+            grown = Expected(self.seconds, start, self.cached)
+        else:
+            # Another start within the task: a process, an Engine or a server.
+            grown = Expected(self.seconds + START.get(kind, OTHER[0]), start)
+        grown.seconds += POINT.get(kind, OTHER[1])
+        size, prefix = point.inputs.get("batch_size"), point.inputs.get("prefix_len")
+        if kind == "engine" and type(size) is int and type(prefix) is int:
+            # A request keeps its prompt from run point to run point, and the
+            # prefixes of a run grow: an Engine prefills what a run point asks
+            # beyond the longest prefix its requests had.
+            grown.cached += [0] * (size - len(grown.cached))
+            for request in range(size):
+                if prefix > grown.cached[request]:
+                    grown.seconds += (prefix - grown.cached[request]) / PREFILL
+                    grown.cached[request] = prefix
+        return grown
+
+
+def shares(atoms, count):
+    """Cut run points into ``count`` tasks of nearly equal work, in their order.
+
+    ``atoms`` are (start, kind, run point) in plan order, the order a start
+    measures in. Each task takes the run points that follow those of the task
+    before, so an Engine prefills the longest prefix of its own points only.
+    Return where each task begins and the seconds each is expected to take.
+
+    Example:
+        Five run points of a second each behind a start of thirty seconds, in
+        two tasks: ``([0, 3], [33.0, 32.0])``. Each task starts for itself.
+    """
+
+    def cut(target):
+        begins, seconds, task = [0], [], Expected()
+        for position, atom in enumerate(atoms):
+            wanted = count - len(begins)
+            grown = task.with_point(*atom)
+            # A task ends where one more run point would take it further from the
+            # target than it is, and every task gets a run point.
+            if (
+                position > begins[-1]
+                and wanted
+                and (
+                    len(atoms) - position == wanted
+                    or grown.seconds - target > target - task.seconds
+                )
+            ):
+                seconds.append(task.seconds)
+                begins.append(position)
+                task = Expected().with_point(*atom)
+            else:
+                task = grown
+        return begins, [*seconds, task.seconds]
+
+    whole = Expected()
+    for atom in atoms:
+        whole = whole.with_point(*atom)
+    best, target, seen = None, whole.seconds / count, set()
+    # Every task starts and prefills for itself, which the target learns from the
+    # tasks it gave. A few rounds settle it.
+    while target not in seen and len(seen) < 16:
+        seen.add(target)
+        division = cut(target)
+        if best is None or spread(division) < spread(best):
+            best = division
+        target = sum(division[1]) / count
+    return best
+
+
+def spread(division):
+    """Return how many times the shortest task the longest is expected to take."""
+    return max(division[1]) / min(division[1])
+
+
+def needed(plan, config, unit, points):
+    """Return the GPUs one start of a Collection needs."""
+    if len(engine_starts(unit, unit.points)) > 1:
+        # An Engine of the size of its run points: the task names that size.
+        return max(points[0].inputs["tp_size"], plan.launch["parallel_workers"])
+    return measurement_devices(plan, [(config, [replace(unit, points=points)])])
+
+
+def divide(plan, routed, found):
+    """Return the tasks of a job: GPUs, share, seconds expected and what each holds.
+
+    The starts are first put together by the GPUs they need, most GPUs first. A
+    task holds starts or, where the work of a GPU count is divided once more,
+    the run points of a start that follow one another.
+    """
+    groups = {}
+    for position, (index, unit, points) in enumerate(found):
+        gpus = needed(plan, routed[index][0], unit, points)
+        groups.setdefault(gpus, []).extend(
+            (position, unit.collection.task.kind, point) for point in points
+        )
+    spare = MOST - len(groups)
+    tasks = []
+    for gpus in sorted(groups, reverse=True):
+        atoms = groups[gpus]
+        division = shares(atoms, 1)
+        ways = [
+            count
+            for count in SHARES.get(gpus, ())
+            if count - 1 <= spare and count <= len(atoms)
+        ]
+        if division[1][0] > SMALL and ways:
+            tried = [shares(atoms, count) for count in ways]
+            # The first number of tasks that are nearly equal, else the nearest.
+            division = next(
+                (given for given in tried if spread(given) <= NEARLY),
+                min(tried, key=spread),
+            )
+            spare -= len(division[0]) - 1
+        begins, seconds = division
+        for share, begin in enumerate(begins):
+            held = {}
+            for position, _, point in atoms[begin : (begins + [len(atoms)])[share + 1]]:
+                held.setdefault(position, []).append(point)
+            pieces = [
+                (*found[position][:2], points) for position, points in held.items()
+            ]
+            tasks.append((gpus, (share + 1, len(begins)), seconds[share], pieces))
+    return tasks
+
+
+def part_launch(launch, defaults, tasks):
+    """Keep the launch parameters these tasks read. Upstream refuses the others."""
     from simopus.cli.collector.jobs.workflow import _LAUNCH_OPTIONS
 
-    read = task.reads()
+    read = {}
+    for task in tasks:
+        for option, keys in task.reads().items():
+            known = read.get(option, frozenset())
+            read[option] = None if keys is None or known is None else known | keys
     kept = dict(launch)
     for parameter, option in _LAUNCH_OPTIONS.items():
         if not launch[parameter]:
@@ -211,85 +368,118 @@ def part_launch(launch, defaults, task):
     return kept
 
 
-def part_plan(plan, work, chosen, launch, key):
-    """Keep the chosen kernel sources and shapes of every task group, in plan order."""
-    tasks = []
-    for g, group in enumerate(work.plan.tasks):
-        if g in chosen:
-            sources, shapes = chosen[g]
-            kept = [x for k, x in enumerate(group.kernel_sources) if k in sources]
-            tasks.append(
-                replace(
-                    group,
-                    kernel_sources=tuple(kept),
-                    shapes=[x for s, x in enumerate(group.shapes) if s in shapes],
+def part_plan(plan, chosen, launch, key):
+    """Keep the chosen kernel sources and shapes of every task group, in plan order.
+
+    ``chosen`` maps a work of the plan to its task groups, and each of them to
+    the kernel sources and shapes that stay.
+    """
+    works = []
+    for index in sorted(chosen):
+        work, tasks = plan.works[index], []
+        for g, group in enumerate(work.plan.tasks):
+            if g in chosen[index]:
+                sources, shapes = chosen[index][g]
+                kept = [x for k, x in enumerate(group.kernel_sources) if k in sources]
+                tasks.append(
+                    replace(
+                        group,
+                        kernel_sources=tuple(kept),
+                        shapes=[x for s, x in enumerate(group.shapes) if s in shapes],
+                    )
                 )
-            )
-    # Companion work takes its run points from the plan, not from work items.
-    part = replace(work.plan, tasks=tuple(tasks), companion_ops=())
+        # Companion work takes its run points from the plan, not from work items.
+        part = replace(work.plan, tasks=tuple(tasks), companion_ops=())
+        works.append(Work(work.model, part))
     return CompletePlan(
         plan.platform,
-        works=(Work(work.model, part),),
+        works=tuple(works),
         launch=launch,
         source={**plan.source, "part": key},
     )
 
 
-def launch_parts(plan, routed, directory):
-    """Return the text and resources of one verified plan per start, by part key.
+def part_key(position, gpus, share, pieces):
+    """Name a task: its place in the job, its GPUs, its share and what it measures."""
+    labels = list(dict.fromkeys(unit.label for _, unit, _ in pieces))
+    # Valid as a controller part name: no "/", and no dot to end on or repeat.
+    label = re.sub("[^a-zA-Z0-9_-]+", "-", labels[0])
+    if len(labels) > 1:
+        label += f"-and-{len(labels) - 1}-more"
+    number, of = share
+    part = f"-{number}of{of}" if of > 1 else ""
+    return f"{position:02d}-{gpus}gpu{part}-{label}"[:80]
 
-    An input with a single start has none. Any exception means that some start
+
+def launch_parts(plan, routed, directory):
+    """Return the text and resources of one verified plan per task, by part key.
+
+    An input that is one task has none. Any exception means that some task
     cannot be isolated. Nothing is written here, so the input stays whole.
     """
     from simopus.cli.collector.jobs.workflow import _check_launch
 
-    found = launches(routed)
-    if len(found) < 2:
+    tasks = divide(plan, routed, launches(routed))
+    if len(tasks) < 2:
         return {}
     # A split must not accept a launch parameter that upstream refuses as a whole.
     _check_launch(plan, routed)
-    chosen = assign(plan, routed, found)
-    expected = started(routed)
+    pieces = [piece for *_, held in tasks for piece in held]
+    items = iter(assign(plan, routed, pieces))
     settings = [run_setting(config, units) for config, units in routed]
     defaults = complete_plan(Job(), plan.platform, base=directory).launch
-    width = max(2, len(str(len(found) - 1)))
     parts, total = {}, Counter()
-    for position, (index, unit, points) in enumerate(found):
-        require(
-            chosen[position],
-            f"no plan work item gives the run points of {unit.label}",
+    for position, (gpus, share, seconds, held) in enumerate(tasks):
+        chosen, sizes = {}, set()
+        for index, unit, points in held:
+            mine = next(items)
+            require(mine, f"no plan work item gives the run points of {unit.label}")
+            for g, (sources, shapes) in mine.items():
+                kept = chosen.setdefault(index, {}).setdefault(g, (set(), set()))
+                kept[0].update(sources)
+                kept[1].update(shapes)
+            if len(engine_starts(unit, unit.points)) > 1:
+                sizes.add(points[0].inputs["tp_size"])
+        key = part_key(position, gpus, share, held)
+        launch = part_launch(
+            plan.launch, defaults, [unit.collection.task for _, unit, _ in held]
         )
-        # Valid as a controller part name: no "/", and no dot to end on or repeat.
-        label = re.sub("[^a-zA-Z0-9_-]+", "-", unit.label)
-        launch = part_launch(plan.launch, defaults, unit.collection.task)
-        if len(engine_starts(unit, unit.points)) > 1:
+        if sizes:
             # One Engine cannot have two sizes. This one has that of its run points.
-            size = points[0].inputs["tp_size"]
-            label = f"tp{size}-{label}"
+            (size,) = sizes
             engine = {**launch["engine_arguments"], "tp_size": size}
             launch = {**launch, "engine_arguments": engine}
-        key = f"{position:0{width}d}-{label}"[:80]
-        text = json.dumps(
-            part_plan(plan, plan.works[index], chosen[position], launch, key).to_dict()
-        )
+        text = json.dumps(part_plan(plan, chosen, launch, key).to_dict())
         # Check what the collect command will read, record and route at the site.
         document = json.loads(text)
         parsed = CompletePlan.from_dict(document)
         again = plan_units(parsed, directory)
         require(parsed.to_dict() == document, f"{key} is not recorded as written")
         require(
-            [len(units) for _, units in again] == [1]
-            and started(again) == [expected[position]],
-            f"{key} does not route to exactly its start of {unit.label}",
+            started(again)
+            == [
+                (unit.label, [identity(point) for point in points])
+                for _, unit, points in held
+            ],
+            f"{key} does not route to exactly its starts",
         )
         _check_launch(parsed, again)
         # The workers of a run share settings that follow from all its Collections.
         require(
-            run_setting(*again[0]) == settings[index],
-            f"{unit.label} alone runs for another model or environment",
+            [run_setting(*run) for run in again]
+            == [settings[index] for index in sorted(chosen)],
+            f"{key} alone runs for another model or environment",
+        )
+        require(
+            measurement_devices(parsed, again) == gpus,
+            f"{key} alone needs other devices",
         )
         total += covered(parsed, again)
-        spec = {"gpus": measurement_devices(parsed, again), "points": len(points)}
+        spec = {
+            "gpus": gpus,
+            "points": sum(len(points) for *_, points in held),
+            "seconds": round(seconds),
+        }
         parts[key] = (text, spec)
     require(
         total == covered(plan, routed), "the parts omit or repeat work of the input"
@@ -300,11 +490,10 @@ def launch_parts(plan, routed, directory):
 def inspect_input(kind, platform, argument):
     """Plan one input: config or plan, or split-config or split-plan.
 
-    A split kind asks for one part for each start of a measured target, the
-    Engines of two sizes being two starts. Its answer adds "parts" with their
-    devices and run points, or says under "split" why an input that could be
-    divided stays whole. Under "whole" it says why an input can only be measured
-    as its parts.
+    A split kind asks for the tasks of the input. Its answer adds "parts" with
+    their devices, their run points and the seconds they are expected to take,
+    or says under "split" why an input that could be divided stays whole. Under
+    "whole" it says why an input can only be measured as its parts.
     """
     directory = resolve_perfdb_dir()
     with use_database(directory):

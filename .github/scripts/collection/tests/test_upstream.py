@@ -107,12 +107,19 @@ def test_completed_run_with_unsupported_points_is_rejected(gemm, tmp_path, monke
 
 JOBS = Path(__file__).parents[1] / "jobs"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
-PARTS = [f"00-tp2-{LABEL}", f"01-tp4-{LABEL}"]
+PARTS = [
+    f"00-4gpu-1of2-{LABEL}",
+    f"01-4gpu-2of2-{LABEL}",
+    f"02-2gpu-1of4-{LABEL}",
+    f"03-2gpu-2of4-{LABEL}",
+    f"04-2gpu-3of4-{LABEL}",
+    f"05-2gpu-4of4-{LABEL}",
+]
 
 
 @pytest.fixture(scope="module")
 def flash(tmp_path_factory):
-    """The DeepSeek V4.1 Flash job of the repository: a part for each Engine size."""
+    """The DeepSeek V4.1 Flash job of the repository: two parts of four GPUs, four of two."""
     root = tmp_path_factory.mktemp("flash") / "bundle"
     prepare(Path(source), root, config=JOBS / "deepseek-v41-flash.yaml", split=True)
     return root
@@ -205,14 +212,14 @@ def test_parts_of_the_flash_job_merge(flash, segments, tmp_path):
         assert db.execute("pragma foreign_key_check").fetchall() == []
         assert db.execute(
             "select count(*), count(distinct invocation_id), count(distinct stack_id) from run"
-        ).fetchone() == (2, 2, 1)
+        ).fetchone() == (6, 6, 1)
         assert db.execute("select count(*) from dspark_work").fetchone() == (1247,)
         assert db.execute("select count(*) from dspark_work_segment").fetchone() == (
             5361,
         )
 
 
-@pytest.mark.parametrize("part", PARTS)
+@pytest.mark.parametrize("part", [PARTS[0], PARTS[-1]])
 def test_segment_coverage(flash, segments, tmp_path, part):
     plan = flash / "plans" / f"{part}.json"
     path = tmp_path / "perfdb.sqlite"

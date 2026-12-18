@@ -1,4 +1,4 @@
-"""Opt-in CPU integration: one part per launch of a job or plan, checked upstream."""
+"""Opt-in CPU integration: the tasks of a job or plan, checked upstream."""
 
 import json
 import os
@@ -42,12 +42,12 @@ REDUCE = {
         "size_bytes": [1048576, 4194304],
     },
 }
-# Part key -> measuring devices and run points, in the plan order of the job.
-LAUNCHES = {
-    "00-generic-allreduce": (2, 2),
-    "01-generic-allreduce": (4, 2),
-    "02-generic-ffn_block": (1, 2),
-    "03-generic-gemm": (1, 8),
+# Part key -> measuring devices and run points: a task for the work of each
+# number of GPUs, most GPUs first. The two sweeps of one GPU are one task.
+TASKS = {
+    "00-4gpu-generic-allreduce": (4, 2),
+    "01-2gpu-generic-allreduce": (2, 2),
+    "02-1gpu-generic-ffn_block-and-1-more": (1, 10),
 }
 # Ask the pinned SimOpus itself what a job and each of its parts list and start.
 STARTS = """
@@ -166,7 +166,10 @@ def cpu_launches(monkeypatch):
 
 
 def starts_of_parts(bundle, job, folder):
-    """Check with upstream that the parts are exactly the starts of the job."""
+    """Check with upstream that the parts hold exactly the starts of the job.
+
+    Return the starts of each part in key order: label and run points.
+    """
     meta = inspect_bundle(bundle)
     shutil.copyfile(bundle / "perfdb.sqlite", folder / "perfdb.sqlite")
     plans = [bundle / spec["input"] for spec in meta["parts"].values()]
@@ -175,14 +178,16 @@ def starts_of_parts(bundle, job, folder):
     )
     assert asked.returncode == 0, asked.stderr
     (starts, items), split = json.loads(asked.stdout)
-    # In key order the parts are the starts of the job: none missing, none twice.
-    assert [part for part, _ in split] == [[start] for start in starts]
+    # Together the parts are the starts of the job: none missing, none twice.
+    held = [json.dumps(start) for part, _ in split for start in part]
+    assert sorted(held) == sorted(map(json.dumps, starts))
     listed = [json.dumps(item) for _, part in split for item in part]
     assert sorted(listed) == sorted(map(json.dumps, items))
-    assert [len(points) for _, _, points in starts] == [
+    found = [[(label, len(points)) for _, label, points in part] for part, _ in split]
+    assert [sum(points for _, points in part) for part in found] == [
         spec["points"] for spec in meta["parts"].values()
     ]
-    return [(label, len(points)) for _, label, points in starts]
+    return found
 
 
 def collect(bundle, part, folder):
@@ -246,12 +251,14 @@ def test_single_launch_stays_the_same_single_part(tmp_path):
     assert one["parts"] == other["parts"] == {"gemm": part}
 
 
-def test_job_becomes_one_part_per_launch(job, whole, parts, tmp_path):
+def test_job_becomes_one_part_for_each_number_of_gpus(job, whole, parts, tmp_path):
     meta = inspect_bundle(parts)
-    assert {k: (p["gpus"], p["points"]) for k, p in meta["parts"].items()} == LAUNCHES
+    assert {k: (p["gpus"], p["points"]) for k, p in meta["parts"].items()} == TASKS
     for key, spec in meta["parts"].items():
         assert spec["kind"] == "plan" and spec["input"] == f"plans/{key}.json"
         assert read(parts / spec["input"])["source"] == {"part": key}
+    # What each is expected to take: a start of 30 seconds and a second a point.
+    assert [spec["seconds"] for spec in meta["parts"].values()] == [32, 32, 70]
     # The job stays in the bundle. Unsplit, it needs the largest rank group.
     assert meta["files"]["job.json"] == digest(job)
     assert inspect_bundle(whole)["parts"] == {
@@ -263,10 +270,9 @@ def test_job_becomes_one_part_per_launch(job, whole, parts, tmp_path):
         }
     }
     assert starts_of_parts(parts, job, tmp_path) == [
-        ("generic/allreduce", 2),
-        ("generic/allreduce", 2),
-        ("generic/ffn_block", 2),
-        ("generic/gemm", 8),
+        [("generic/allreduce", 2)],
+        [("generic/allreduce", 2)],
+        [("generic/ffn_block", 2), ("generic/gemm", 8)],
     ]
 
 
@@ -285,7 +291,10 @@ def test_parts_measure_what_the_whole_job_measures(whole, parts, tmp_path, monke
         assert sum(map(len, found["rows"].values())) == spec["points"]
         separate.append(found)
     # Every worker has the same Collection, run points, options and environment.
-    assert [w for found in separate for w in found["workers"]] == expected["workers"]
+    workers = [json.dumps(w, sort_keys=True) for f in separate for w in f["workers"]]
+    assert sorted(workers) == sorted(
+        json.dumps(w, sort_keys=True) for w in expected["workers"]
+    )
     for table, rows in expected["rows"].items():
         assert sorted(r for found in separate for r in found["rows"][table]) == rows
 
@@ -304,14 +313,14 @@ def test_exported_plan_splits_like_its_job(whole, parts, tmp_path, monkeypatch):
     prepare(Path(source), root, plan=path, split=True)
     meta = inspect_bundle(root)
     assert meta["files"]["job.json"] == digest(path)
-    assert {k: (p["gpus"], p["points"]) for k, p in meta["parts"].items()} == LAUNCHES
+    assert {k: (p["gpus"], p["points"]) for k, p in meta["parts"].items()} == TASKS
     for key, spec in meta["parts"].items():
         ours, theirs = read(root / spec["input"]), read(parts / spec["input"])
         # A part keeps what the CLI exported about its job. Its work is the same.
         assert ours["source"] == {**exported["source"], "part": key}
         assert {**ours, "source": theirs["source"]} == theirs
-    found = collect(root, "01-generic-allreduce", tmp_path / "part")
-    assert found["plan"] == read(root / "plans/01-generic-allreduce.json")
+    found = collect(root, "00-4gpu-generic-allreduce", tmp_path / "part")
+    assert found["plan"] == read(root / "plans/00-4gpu-generic-allreduce.json")
     assert [w["points"][0][1]["tp_size"] for w in found["workers"]] == [4]
 
 
@@ -358,13 +367,18 @@ def test_launch_parameters_stay_with_the_collection_that_reads_them(tmp_path):
     prepare(Path(source), root, config=config, split=True)
     meta = inspect_bundle(root)
     # Devices, then the three parameters as each part names them. Upstream
-    # refuses a plan with a parameter that none of its Collections reads.
+    # refuses a plan with a parameter that none of its Collections reads. The
+    # task of eight GPUs holds two models: the Engines of one read the load
+    # format, and the server of the other its arguments.
     expected = {
-        "00-deepseek-v4-1-flash-dspark_segments": (2, 600, "", engine),
-        "01-kimi-k3-trace_decode": (8, None, "", {"load_format": "dummy"}),
-        "02-kimi-k3-trace_decode": (8, None, "", {"load_format": "dummy"}),
-        "03-qwen3-8-flash-next-server_modules": (8, None, server, {}),
-        "04-generic-gemm": (1, None, "", {}),
+        "00-8gpu-kimi-k3-trace_decode-and-1-more": (
+            8,
+            None,
+            server,
+            {"load_format": "dummy"},
+        ),
+        "01-2gpu-deepseek-v4-1-flash-dspark_segments": (2, 600, "", engine),
+        "02-1gpu-generic-gemm": (1, None, "", {}),
     }
     assert meta["parts"].keys() == expected.keys()
     for key, spec in meta["parts"].items():
@@ -377,12 +391,16 @@ def test_launch_parameters_stay_with_the_collection_that_reads_them(tmp_path):
             "parallel_workers": 1,
             "acceptance_law": None,
         }
-    assert [label for label, _ in starts_of_parts(root, config, tmp_path)] == [
-        "deepseek-v4.1-flash/dspark_segments",
-        "kimi-k3/trace_decode",
-        "kimi-k3/trace_decode",
-        "qwen3.8-flash-next/server_modules",
-        "generic/gemm",
+    assert [
+        [label for label, _ in part] for part in starts_of_parts(root, config, tmp_path)
+    ] == [
+        [
+            "kimi-k3/trace_decode",
+            "kimi-k3/trace_decode",
+            "qwen3.8-flash-next/server_modules",
+        ],
+        ["deepseek-v4.1-flash/dspark_segments"],
+        ["generic/gemm"],
     ]
 
 
@@ -409,8 +427,8 @@ def test_part_without_gpus_seals_without_the_draft(tmp_path, monkeypatch):
         "engine_arguments": {},
     }
     assert starts_of_parts(root, config, tmp_path) == [
-        ("deepseek-v4.1-flash/dspark_segments", 1),
-        ("deepseek-v4.1-flash/server_prompt", 2),
+        [("deepseek-v4.1-flash/dspark_segments", 1)],
+        [("deepseek-v4.1-flash/server_prompt", 2)],
     ]
     # The worker accepts a missing draft from a part without GPUs, and only then.
     cpu_launches(monkeypatch)
@@ -429,12 +447,8 @@ def test_part_without_gpus_seals_without_the_draft(tmp_path, monkeypatch):
             "no plan work item gives the run points of generic/calibration",
         ),
         ("draft", 2, "a launch on GPUs would lose the draft model"),
-        (
-            "environment",
-            8,
-            "generic/fused_moe alone runs for another model or environment",
-        ),
-        ("unread", 1, "engine_arguments: no Collection the job reaches reads it"),
+        ("environment", 8, "alone runs for another model or environment"),
+        ("unread", 4, "engine_arguments: no Collection the job reaches reads it"),
     ],
 )
 def test_job_stays_whole_when_a_launch_cannot_stand_alone(tmp_path, case, gpus, reason):
@@ -463,10 +477,10 @@ def test_job_stays_whole_when_a_launch_cannot_stand_alone(tmp_path, case, gpus, 
                 "moe_ep_size": [1],
             },
         }
-        entries, launch = {"model": entry}, {"parallel_workers": 8}
+        entries, launch = {"model": entry}, {}
     else:
         # Upstream refuses the whole job. Its parts must not hide that.
-        entries = {"sweep": GEMM, "block": BLOCK}
+        entries = {"sweep": GEMM, "reduce": REDUCE}
         launch = {"engine_arguments": {"tp_size": 2}}
     config = write_job(tmp_path / "job.json", entries, **launch)
     root = tmp_path / "bundle"
@@ -530,7 +544,8 @@ def test_invalid_input_is_refused(parts, tmp_path, case, split, reason):
         options.setdefault("gpus", 1)
     else:
         # A complete plan is for the framework build that it names.
-        options.update(plan=parts / "plans/03-generic-gemm.json", framework="0.5.21")
+        plan = parts / "plans/02-1gpu-generic-ffn_block-and-1-more.json"
+        options.update(plan=plan, framework="0.5.21")
     root = tmp_path / "bundles/bundle"
     with pytest.raises(InputError) as refused:
         prepare(Path(source), root, **options)

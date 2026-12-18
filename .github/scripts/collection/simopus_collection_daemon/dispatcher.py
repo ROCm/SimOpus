@@ -2,7 +2,9 @@
 
 The Daemon chooses what to submit and to which site, nothing more. Which node
 runs it, when, and on which GPUs is the site scheduler's decision. There is no
-scoring and no packing: one task is one site job.
+scoring and no packing: one task is one site job. Tasks go out in the order
+of the GPUs they need, most first: a task of eight before those of four, of
+two and of one.
 """
 
 import logging

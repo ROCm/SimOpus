@@ -339,11 +339,11 @@ class SchedulerStore:
         return self.one("tasks", task_id)
 
     def pending_tasks(self):
-        """Tasks without an active attempt, in the order their requests were admitted."""
+        """Tasks without an active attempt: most GPUs first, then by admission."""
         rows = self.connection().execute(
             "SELECT t.* FROM tasks t JOIN requests r USING (request_id) "
             "WHERE t.status='PENDING' AND r.status IN ('ACTIVE','NEEDS_ATTENTION') "
-            "ORDER BY r.rowid, t.position"
+            "ORDER BY t.gpu_count DESC, r.rowid, t.position"
         )
         return [record("tasks", row) for row in rows]
 
@@ -408,12 +408,16 @@ class SchedulerStore:
         return found[-1] if found else None
 
     def open_attempts(self):
-        """Unfinished attempts, oldest request first, so a scarce slot goes to it."""
+        """Unfinished attempts in the order a scarce slot goes to them.
+
+        Those of the most GPUs come first, then those of the oldest request.
+        """
         marks = ",".join("?" * len(OPEN))
         rows = self.connection().execute(
             "SELECT a.* FROM attempts a JOIN tasks t USING (task_id) "
             "JOIN requests r USING (request_id) "
-            f"WHERE a.status IN ({marks}) ORDER BY r.rowid, t.position, a.rowid",
+            f"WHERE a.status IN ({marks}) "
+            "ORDER BY t.gpu_count DESC, r.rowid, t.position, a.rowid",
             OPEN,
         )
         return [record("attempts", row) for row in rows]

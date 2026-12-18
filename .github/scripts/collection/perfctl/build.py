@@ -127,6 +127,7 @@ def planned_parts(planned):
             "kind": "plan",
             "gpus": spec["gpus"],
             "points": spec["points"],
+            "seconds": spec["seconds"],
         }
         for key, spec in planned["parts"].items()
     }
@@ -156,7 +157,7 @@ def prepare(
     model_cache=None,
     split=False,
 ):
-    """Build a bundle. With split, a job or plan becomes one part per launch."""
+    """Build a bundle. With split, a job or plan becomes one part per task."""
     source, output = source.resolve(), output.resolve()
     require(sum(map(bool, (config, plan))) == 1, "choose one input")
     require(not output.exists(), "bundle already exists")

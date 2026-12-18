@@ -1,5 +1,5 @@
 schema_version: 3
-description: Three standalone operator sweeps that the Daemon runs as separate tasks
+description: Three standalone operator sweeps that the Daemon runs as a task for each GPU count
 collect:
   gemm:
     op: gemm
