@@ -67,38 +67,16 @@ FLASH = JOBS / "deepseek-v41-flash.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 
 
-def test_job_of_the_repository_is_two_tasks_of_four_gpus_and_four_of_two(tmp_path):
-    """One job of both Engine sizes, which names a snapshot no build host holds."""
-    import yaml
-
+def test_job_of_the_repository_is_one_task_that_names_a_snapshot_elsewhere(tmp_path):
+    """The job says what to collect. Its 15 run points at TP2 are no work to divide."""
     root = tmp_path / "bundle"
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=FLASH, image=image, split=True)
     meta = inspect_bundle(root)
-    # Two Engines of four GPUs, then four of two: either fill a node of eight.
-    # An Engine takes the run points that follow those of the Engine before, and
-    # the longer the prefixes it prefills, the fewer of them.
-    expected = {
-        f"00-4gpu-1of2-{LABEL}": (4, 310),
-        f"01-4gpu-2of2-{LABEL}": (4, 280),
-        f"02-2gpu-1of4-{LABEL}": (2, 186),
-        f"03-2gpu-2of4-{LABEL}": (2, 178),
-        f"04-2gpu-3of4-{LABEL}": (2, 160),
-        f"05-2gpu-4of4-{LABEL}": (2, 133),
-    }
-    assert built["parts"] == list(expected)
-    # The tasks of a size are expected to take the same time, in minutes.
-    minutes = [round(meta["parts"][key]["seconds"] / 60) for key in expected]
-    assert minutes == [68, 68, 43, 43, 43, 43]
-    job = yaml.safe_load(FLASH.read_text())
-    for key, (size, points) in expected.items():
-        spec = meta["parts"][key]
-        assert (spec["gpus"], spec["points"], spec["kind"]) == (size, points, "plan")
-        # A part is a complete plan of the same launch, for an Engine of its size.
-        part = read(root / spec["input"])
-        launch = part["launch"]
-        assert launch["engine_arguments"] == job["engine_arguments"] | {"tp_size": size}
-        assert launch["timeout"] == job["timeout"] and part["source"]["part"] == key
+    assert built["parts"] == ["deepseek-v41-flash"]
+    (spec,) = meta["parts"].values()
+    assert (spec["gpus"], spec["kind"], spec["input"]) == (2, "config", "job.yaml")
+    # No build host holds the snapshot: the sites show it to their collectors.
     (path,) = meta["model_paths"].values()
     assert path.startswith("/models/hub/models--") and not Path(path).exists()
     assert meta["models"] == {}
@@ -111,30 +89,43 @@ def test_job_of_the_repository_is_two_tasks_of_four_gpus_and_four_of_two(tmp_pat
         gpu_count=8,
         model_mounts={"/models/hub": "/node-local/cache"},
     )
-    for key in built["parts"]:
-        Site(settings).check_placement(meta, key)
+    Site(settings).check_placement(meta, "deepseek-v41-flash")
     with pytest.raises(ValueError, match="unapproved site model mount"):
-        Site(settings | {"model_mounts": {}}).check_placement(meta, built["parts"][0])
-    # The collect command takes one Engine size: the job is its parts or nothing.
+        Site(settings | {"model_mounts": {}}).check_placement(
+            meta, "deepseek-v41-flash"
+        )
+
+
+def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(
+    tmp_path, checkpoint
+):
+    """The job names both Engine sizes in one grid, and the planner divides it."""
     from perfctl.build import InputError
+    from test_upstream import PARTS
+    from test_upstream import flash_job as job_of_both_sizes
 
-    with pytest.raises(InputError, match="work of tp_size 4"):
-        prepare(Path(source), tmp_path / "whole", config=FLASH, image=image)
-
-
-def test_job_of_the_repository_is_what_the_family_gives(tmp_path):
-    """The committed job is what its script writes from the points of the family."""
-    import yaml
-    from test_upstream import run_helper
-
+    config = job_of_both_sizes(tmp_path / "flash.json", checkpoint)
     root = tmp_path / "bundle"
-    prepare(Path(source), root, config=JOBS / "gemm.yaml")
-    entries = yaml.safe_load(FLASH.read_text())["collect"].values()
-    (checkpoint,) = [entry["checkpoint"] for entry in entries if "checkpoint" in entry]
-    result = run_helper(root, tmp_path, JOBS / "deepseek_v41_flash.py", checkpoint)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == FLASH.read_text()
-    assert "left out: 54" in result.stderr
+    image = "fixture@sha256:" + "a" * 64
+    built = prepare(Path(source), root, config=config, image=image, split=True)
+    meta = inspect_bundle(root)
+    # Two Engines of four GPUs, then four of two: either fill a node of eight.
+    # An Engine takes the run points that follow those of the Engine before.
+    assert built["parts"] == PARTS
+    found = [(spec["gpus"], spec["points"]) for spec in meta["parts"].values()]
+    assert found == [(4, 16), (4, 16), (2, 8), (2, 8), (2, 8), (2, 8)]
+    # The tasks of a size are expected to take the same time, within seconds.
+    seconds = [spec["seconds"] for spec in meta["parts"].values()]
+    assert seconds == [523, 525, 426, 427, 429, 429]
+    for key, spec in meta["parts"].items():
+        assert spec["kind"] == "plan"
+        # A part is a complete plan of the same launch, for an Engine of its size.
+        part = read(root / spec["input"])
+        assert part["launch"]["engine_arguments"] == {"tp_size": spec["gpus"]}
+        assert part["launch"]["timeout"] == 7200 and part["source"]["part"] == key
+    # The collect command takes one Engine size: the job is its parts or nothing.
+    with pytest.raises(InputError, match="work of tp_size 4"):
+        prepare(Path(source), tmp_path / "whole", config=config, image=image)
 
 
 def flash_job(path, checkpoint, sizes, **job):

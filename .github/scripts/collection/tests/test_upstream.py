@@ -105,7 +105,6 @@ def test_completed_run_with_unsupported_points_is_rejected(gemm, tmp_path, monke
     assert "gemm missing 4" in (output / "coverage.log").read_text()
 
 
-JOBS = Path(__file__).parents[1] / "jobs"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 PARTS = [
     f"00-4gpu-1of2-{LABEL}",
@@ -117,11 +116,39 @@ PARTS = [
 ]
 
 
+def flash_job(path, checkpoint):
+    """Write a DeepSeek V4.1 Flash job: one entry, both Engine sizes, 32 run points a size."""
+    entry = {
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "collections": ["dspark_segments"],
+        "grid": {
+            "tp_size": [2, 4],
+            "batch_size": [1, 2, 4, 8],
+            "prefill_prefix_len": [0, 4096, 16384],
+            "prefill_extend_len": [256, 1024],
+            "decode_prefix_len": [4352, 16640],
+        },
+        "checkpoint": str(checkpoint),
+    }
+    job = {"schema_version": 3, "timeout": 7200, "collect": {"flash": entry}}
+    path.write_text(json.dumps(job))
+    return path
+
+
 @pytest.fixture(scope="module")
 def flash(tmp_path_factory):
-    """The DeepSeek V4.1 Flash job of the repository: two parts of four GPUs, four of two."""
-    root = tmp_path_factory.mktemp("flash") / "bundle"
-    prepare(Path(source), root, config=JOBS / "deepseek-v41-flash.yaml", split=True)
+    """A job that says what to collect, divided into two parts of four GPUs and four of two."""
+    folder = tmp_path_factory.mktemp("flash")
+    checkpoint = folder / "checkpoint"
+    checkpoint.mkdir()
+    (checkpoint / "config.json").write_text("{}")
+    root = folder / "bundle"
+    prepare(
+        Path(source),
+        root,
+        config=flash_job(folder / "flash.json", checkpoint),
+        split=True,
+    )
     return root
 
 
@@ -213,13 +240,14 @@ def test_parts_of_the_flash_job_merge(flash, segments, tmp_path):
         assert db.execute(
             "select count(*), count(distinct invocation_id), count(distinct stack_id) from run"
         ).fetchone() == (6, 6, 1)
-        assert db.execute("select count(*) from dspark_work").fetchone() == (1247,)
+        assert db.execute("select count(*) from dspark_work").fetchone() == (64,)
         assert db.execute("select count(*) from dspark_work_segment").fetchone() == (
-            5361,
+            272,
         )
 
 
-@pytest.mark.parametrize("part", [PARTS[0], PARTS[-1]])
+# A part of each Engine size that holds decode steps.
+@pytest.mark.parametrize("part", [PARTS[0], PARTS[3]])
 def test_segment_coverage(flash, segments, tmp_path, part):
     plan = flash / "plans" / f"{part}.json"
     path = tmp_path / "perfdb.sqlite"

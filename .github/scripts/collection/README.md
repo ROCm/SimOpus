@@ -434,16 +434,13 @@ SimOpus depends on. With a daemon it needs no GPU and no framework.
 invoke the installed client.
 
 `collect-gemm.yml` and `collect-deepseek-v41-flash.yml` each call
-`collect.yml` once and pass it nothing but a job file of `jobs/`. Into
-which tasks the job is divided, and which site measures them with which
-framework and image, is the daemon's decision. The model workflow
-collects the grid of the family at TP2 and TP4 as one job, which
-`jobs/deepseek_v41_flash.py` writes from the scan points of the family.
-The collect command itself takes a job of one Engine size, so this job
-needs a daemon. The job names the checkpoint as the collecting machine
-shows it, a snapshot below `/models/hub`. Mount the root of the Hugging
-Face cache that holds the snapshot there, with `model_mounts` where a
-daemon collects.
+`collect.yml` once and pass it nothing but a job file of `jobs/`. A job
+file says what to collect and nothing else. Into which tasks the job is
+divided, and which site measures them with which framework and image, is
+the daemon's decision. The job of the model names the checkpoint as the
+collecting machine shows it, a snapshot below `/models/hub`. Mount the
+root of the Hugging Face cache that holds the snapshot there, with
+`model_mounts` where a daemon collects.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
