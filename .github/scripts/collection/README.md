@@ -329,10 +329,11 @@ one second for every 40000 tokens an Engine prefills. Tasks are of nearly
 equal work while the longest is expected to take at most a quarter more
 than the shortest. Where no number of tasks of rule 4 or 5 gives such
 tasks, the work becomes the number that comes nearest. The estimate
-orders work and limits nothing. A task states it as `seconds`, beside
-its `gpus` and run `points`, and its name says what it holds:
-`02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is the third task of
-its job, the first of four that share the work of two GPUs.
+orders work and limits nothing. The bundle of a job states it for each
+task as `seconds`, beside its `gpus` and run `points`. The name of a task
+says what it holds: `02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is
+the third task of its job, the first of four that share the work of two
+GPUs.
 
 The division is checked against the whole: the tasks together list and
 measure exactly what the input does, each under the same launch apart
