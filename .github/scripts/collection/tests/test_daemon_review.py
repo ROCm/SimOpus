@@ -15,7 +15,7 @@ from conftest import container_site, fake_runtime
 from perfctl.models import fingerprint
 from perfctl.site import Client, Site
 from simopus_collection_daemon import client, reconciler, store
-from test_daemon_delivery import complete, serving, sock  # noqa: F401
+from test_daemon_delivery import complete, serving
 from test_daemon_faults import (
     TINY,
     Slurm,
@@ -171,7 +171,7 @@ def test_explicit_cancel_stops_the_replacement_a_move_had_queued(
     assert len(queue.calls("sbatch")) == 1
 
 
-def test_fetch_only_removes_the_directory_it_created(station, sock, tmp_path):  # noqa: F811
+def test_fetch_only_removes_the_directory_it_created(station, sock, tmp_path):
     start, site, *_ = station
     daemon = start(socket=sock)
     complete(daemon, {"test": site})
@@ -325,7 +325,7 @@ def test_wait_gives_up_on_a_daemon_that_never_answered(tmp_path, capsys):
     assert "cannot reach the Daemon" in capsys.readouterr().err
 
 
-def test_status_of_an_unknown_request_is_an_answer_not_an_outage(station, sock):  # noqa: F811
+def test_status_of_an_unknown_request_is_an_answer_not_an_outage(station, sock):
     from simopus_collection_daemon.__main__ import main
 
     start, *_ = station

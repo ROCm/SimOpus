@@ -57,6 +57,7 @@ class Reconciler:
         self.paths = paths
         self.sites = sites
         self.swept = {}
+        self.paused = {}
 
     def step(self, first=()):
         """One bounded pass. An unreachable site only delays its own attempts."""
@@ -68,6 +69,7 @@ class Reconciler:
             >= self.sites.interval(alias)
         }
         down, seen = set(), set()
+        self.paused = self.store.paused_sites()
         # Intents recorded in this round go first, each attempt at most once.
         for attempt in [*first, *self.store.open_attempts()]:
             site = attempt["site"]
@@ -106,18 +108,28 @@ class Reconciler:
             return False
         task = self.store.get_task(attempt["task"])
         request = self.store.get_request(task["request"])
-        if request["status"] != "CANCELLED" and not task["reroute"]:
+        if not self.unwanted(request, task, attempt):
             return False
         return self.withdraw(request, task, attempt)
 
-    def commit(self, attempt, task, request):
+    def unwanted(self, request, task, attempt):
+        """Nothing new goes to a site for a cancelled request, a task that
+        moves, or while the site is paused."""
+        return bool(
+            request["status"] == "CANCELLED"
+            or task["reroute"]
+            or attempt["site"] in self.paused
+        )
+
+    def commit(self, attempt, task, request, sending=False):
         """Record a decision before acting on it, unless something changed meanwhile.
 
-        The task and the request are part of the condition. An operator action
-        that landed during the last site call raises Conflict here, before the
-        site is told anything, and the step is decided again next round.
+        The task and the request are part of the condition, and for a
+        submission the pause of the site is too. An operator action that
+        landed during the last site call raises Conflict here, before the site
+        is told anything, and the step is decided again next round.
         """
-        attempt = self.store.update_attempt(attempt, task, request)
+        attempt = self.store.update_attempt(attempt, task, request, sending)
         return attempt, self.store.get_task(task["id"])
 
     def orphan(self, attempt):
@@ -178,10 +190,20 @@ class Reconciler:
         attempt["flags"].pop("checks", None)
         if request["status"] == "CANCELLED":
             task = dict(task, status="CANCELLED")
-        else:
+        elif task["reroute"]:
             task = dict(
                 task, site=task["reroute"], node="", reroute=None, status="PENDING"
             )
+        elif attempt["flags"].get("cancel_requested") and not attempt["flags"].get(
+            "requeue"
+        ):
+            # An operator cancelled this attempt by itself. A person decides
+            # what happens to the task next.
+            task = dict(task, status="NEEDS_ATTENTION")
+        else:
+            # Its site is paused, or an operator stopped the site's work. The
+            # task waits in the queue for the same site.
+            task = dict(task, status="PENDING")
         self.store.update_attempt(attempt, task, request)
         return True
 
@@ -189,7 +211,8 @@ class Reconciler:
         intent, flags = attempt["intent"], attempt["flags"]
         cancelled = request["status"] == "CANCELLED"
         unsent = not ("sent" in flags or flags.get("claimed") or attempt["job"])
-        if unsent and (cancelled or task["reroute"]):
+        held = attempt["site"] in self.paused
+        if unsent and self.unwanted(request, task, attempt):
             # It never left the Daemon, so no site can claim it later. Whether
             # its site can be reached right now does not matter.
             return self.withdraw(request, task, attempt)
@@ -241,11 +264,14 @@ class Reconciler:
                             attempt, dict(task, status=attempt["status"])
                         )
                         return True
-                    if cancelled or task["reroute"]:
-                        if cancelled:
+                    stopped = cancelled or held or flags.get("cancel_requested")
+                    if stopped or task["reroute"]:
+                        if stopped:
                             # A submission that got no answer may still reach its
-                            # claim. Nothing new is sent for a cancelled request.
-                            # A late claim shows up here and is then cancelled.
+                            # claim. Nothing new is sent for a cancelled request,
+                            # for an attempt an operator stopped, or to a paused
+                            # site. A late claim shows up here. It is cancelled,
+                            # or goes on at a site that had it before the pause.
                             if age(flags["sent"]) > QUIET:
                                 return self.withdraw(request, task, attempt)
                             return True
@@ -256,7 +282,7 @@ class Reconciler:
                     # if no operator action landed during the observation.
                     earlier = flags.get("sent")
                     flags["sent"] = now()
-                    attempt, task = self.commit(attempt, task, request)
+                    attempt, task = self.commit(attempt, task, request, sending=True)
                     flags = attempt["flags"]
                     reply = self.submit(client, intent)
                     if reply.get("claimed") or reply["state"] not in (
@@ -308,9 +334,11 @@ class Reconciler:
             if cancelled:
                 task["status"] = "CANCELLED"
             elif flags.get("cancel_requested"):
-                # A cancellation never spends the retry budget. It either moves
-                # the task to its new site or leaves it to the operator.
-                task["status"] = "PENDING" if task["reroute"] else "NEEDS_ATTENTION"
+                # A cancellation never spends the retry budget. It moves the
+                # task to its new site, queues it again after an operator
+                # stopped the site's work, or leaves it to the operator.
+                again = task["reroute"] or flags.get("requeue")
+                task["status"] = "PENDING" if again else "NEEDS_ATTENTION"
             elif task["remaining"] and flags["retryable"]:
                 task["remaining"] -= 1
                 task["status"] = "PENDING"

@@ -97,7 +97,8 @@ def test_reference_tables_cover_the_installed_commands_and_settings(monkeypatch)
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", inspect_site)
     with pytest.raises(SystemExit, match="0"):
         gateway.main()
-    assert {str(code) for code in (*client.FINAL.values(), client.WAITING, 69)} <= names
+    codes = (*client.FINAL.values(), client.WAITING, client.NO_DAEMON, 69)
+    assert {str(code) for code in codes} <= names
     assert config.KEYS | config.FEATURES | set(batch.OVERRIDES) <= names
 
     # Include settings read outside config.load and dynamically named origin fields.

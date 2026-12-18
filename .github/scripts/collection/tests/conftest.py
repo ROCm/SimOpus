@@ -62,6 +62,13 @@ def offline_commands(tmp_path, monkeypatch):
         pytest.fail("unexpected external command " + calls.read_text())
 
 
+@pytest.fixture
+def sock():
+    """A path short enough for a Unix socket, whatever the test is called."""
+    with tempfile.TemporaryDirectory(prefix="scd-") as folder:
+        yield str(Path(folder) / "daemon.sock")
+
+
 def git(root, *args):
     return subprocess.check_output(
         [

@@ -29,6 +29,7 @@ class Dispatcher:
     def step(self):
         """Record intents only. Contacting a site is the Reconciler's first step."""
         started = []
+        paused = self.store.paused_sites()
         for task in self.store.pending_tasks():
             try:
                 if task["reroute"]:
@@ -49,6 +50,9 @@ class Dispatcher:
                             "which is no longer configured. Retry it on another site.",
                         )
                     )
+                    continue
+                if site in paused:
+                    # The task keeps its place in the queue until the site resumes.
                     continue
                 limit = self.sites.settings(site).get("max_in_flight")
                 if limit is not None and self.store.in_flight(site) >= limit:

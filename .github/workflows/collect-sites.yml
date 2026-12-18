@@ -1,0 +1,74 @@
+# Pause, resume or abort a site of the SimOpus Collection Daemon, or show the
+# sites. Each operation is the Daemon's own command of the same name, which an
+# operator can also give on the Daemon's host.
+#
+# `pause` gives a site no new work. What the site already holds runs to its
+# end and is collected, and new collections are still accepted. `abort` also
+# stops what the site holds and queues those tasks again.
+name: Collect sites
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: What to do
+        type: choice
+        options:
+          - status
+          - pause
+          - resume
+          - abort
+        default: status
+      site:
+        description: Site alias, required for every operation except status
+        type: string
+      to:
+        description: With abort, the site that takes the tasks that may run there
+        type: string
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  sites:
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Change a site and show all sites
+        env:
+          SIMOPUS_COLLECTION_OPERATION: ${{ inputs.operation }}
+          SIMOPUS_COLLECTION_SITE: ${{ inputs.site }}
+          SIMOPUS_COLLECTION_TO: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_name() {
+            [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $1 != *..* && $1 != *. && $1 != *.lock ]]
+          }
+          args=()
+          case "$SIMOPUS_COLLECTION_OPERATION" in
+            status)
+              [ -z "$SIMOPUS_COLLECTION_SITE$SIMOPUS_COLLECTION_TO" ] ||
+                fail "status takes no site."
+              ;;
+            pause | resume | abort)
+              valid_name "$SIMOPUS_COLLECTION_SITE" || fail "Give a valid site alias."
+              args+=("$SIMOPUS_COLLECTION_SITE")
+              ;;
+            *) fail "Unknown operation." ;;
+          esac
+          if [ -n "$SIMOPUS_COLLECTION_TO" ]; then
+            [ "$SIMOPUS_COLLECTION_OPERATION" = abort ] && valid_name "$SIMOPUS_COLLECTION_TO" ||
+              fail "Only abort takes another site, by its alias."
+            args+=(--to "$SIMOPUS_COLLECTION_TO")
+          fi
+          if [ "$SIMOPUS_COLLECTION_OPERATION" = status ]; then
+            simopus-collection-daemon sites
+          else
+            # The command shows the sites as it leaves them.
+            simopus-collection-daemon "$SIMOPUS_COLLECTION_OPERATION" "${args[@]}"
+          fi

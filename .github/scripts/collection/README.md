@@ -8,7 +8,8 @@ the daemon over a Unix socket.
 
 The socket's filesystem permissions are the only access control. A job
 that can open the socket can perform every operation on every request,
-including fetching results and cancelling someone else's collection.
+including fetching results, cancelling someone else's collection and
+pausing or aborting a site.
 Keep the socket in a private directory. The `trusted_repositories` check
 is advisory because the client supplies the repository ID and run metadata.
 
@@ -90,6 +91,7 @@ entry either contains the local site's settings or selects an SSH gateway.
 | `gateway` | `perfctl-site` | Only command the SSH key should accept |
 | `transfer_timeout` | 300 seconds | SSH bundle upload or result download timeout |
 | `nodes` | No named placement | Permitted explicit node requests. Match the site's list |
+| `gpu` | Site's own setting | GPU model the site measures. An SSH entry can state it too. The daemon then refuses to move a task to a site of another model |
 | `features` | Empty | List of supported request features |
 | `direct`, `resources` | Disabled | Feature names for submitted configs or plans and batch resource overrides |
 | `max_in_flight` | Unlimited | Maximum active attempts at this site |
@@ -229,6 +231,7 @@ takes one config, full plan or approved profile and a source revision.
 | `serve` | `/etc/simopus-collection-daemon/daemon.json` | Start the daemon using the selected configuration |
 | `submit` | Explicit request ID | Admit a collection or recognize an identical submission |
 | `collect` | Derived ID, 30-second polling | Submit, wait and fetch to the output directory |
+| `collector-run` | Derived ID, 30-second grace | Collect what a `simopus collector --run` command asks for |
 | `status` | All requests | Show progress. Use `--json` for detail |
 | `wait` | 30-second polling, no deadline | Follow a request until a terminal state or client timeout |
 | `failures` | All requests | Show failures and operator diagnostics |
@@ -237,6 +240,10 @@ takes one config, full plan or approved profile and a source revision.
 | `retry` | Current site | Give request, task and previous attempt ID. Choose a node or change sites |
 | `reroute` | All eligible tasks | Move work that has yet to start to the named site |
 | `cancel` | Entire request | Cancel the request or give both task and attempt |
+| `sites` | All sites | Show which sites are paused and their active and queued work |
+| `pause` | Named site | Give a site no new work. What it holds runs to its end |
+| `resume` | Named site | Give a paused site new work again |
+| `abort` | Queue again for the same site | Pause a site, stop what it holds and queue those tasks again |
 | `backup` | Same config as serve | Copy the scheduler database consistently to a new file |
 | `site serve` | One request | Serve the restricted SSH gateway on standard input and output |
 | `site work` | Named attempt | Execute the site's assigned work under the launcher |
@@ -250,27 +257,113 @@ takes one config, full plan or approved profile and a source revision.
 | --- | --- |
 | `0` | Success, including a wait ending ready or delivered |
 | `1` | Refusal, local error or collection requiring attention |
-| `2` | Cancelled wait or invalid argument syntax |
+| `2` | Cancelled request or invalid argument syntax |
+| `3` | `collector-run` found no daemon. The calling command collects by itself |
 | `69` | Daemon unreachable |
 | `75` | Wait deadline elapsed. The request can still be active |
 
+## Sites
+
+`pause SITE` stops the daemon from giving a site new work. The site
+finishes what it already holds and the daemon collects those results.
+New collections are still accepted. Their tasks wait in the queue, and
+`status` names the paused sites a request waits for. An attempt that never
+reached the site returns to the queue. `resume SITE` ends the pause. A
+pause outlives a daemon restart.
+
+`abort SITE` pauses the site and stops every unfinished attempt there. A
+task returns to the queue only after the site confirms that its attempt
+ended, so a site that cannot answer keeps its attempts. No retry is spent.
+A measurement that has already finished is kept and collected. Repeating
+the command changes nothing and finishes an abort that was cut off.
+Cancelling one of the stopped attempts by itself keeps its task from
+starting again.
+
+Afterwards the tasks wait for the same site until `resume`. With
+`--to OTHER` they move to another site instead, together with the tasks
+that only waited for the aborted site. A task stays where its profile,
+its request features or the stated GPU model do not allow the other
+site. The daemon never chooses another site by itself.
+
+## Collecting through `simopus collector --run`
+
+Where `SIMOPUS_COLLECTION_SOCKET` names the socket and this directory is
+on `PATH`, `simopus collector --run` calls `collector-run` and the daemon
+collects in place of the calling machine. The command names the job with
+`--config` or `--plan` and the result with `--perfdb-dir` or
+`SIMOPUS_PERFDB_DIR`. The client refuses every other option by name and
+exits 2. Put job parameters into the job file. The sites decide how a job
+runs. A dry run and `--help` stay on the calling machine. In the job's
+name, the daemon sees `-` for every character other than a letter, a
+digit, `_` or `-`.
+
+The request pins the commit of the calling SimOpus code. In a workflow run
+the commit must be on the branch or tag the run uses, elsewhere on `main`.
+The request is named after the workflow run and everything the command
+asks for. A re-run of the job therefore continues its request, and two
+jobs of one run that ask for exactly the same share one request.
+Interrupting the command stops it and leaves the request with the
+daemon. A request that was cancelled, or that waits for an operator, ends
+the command the same way on every re-run. After an operator's `retry`,
+re-run the job. After a cancellation, start a new workflow run.
+
+The result takes the place of the directory's PerfDB, which must hold no
+runs, and adds `manifest.json`. Where the daemon could not merge the
+tasks' databases, the directory gets `tasks/*.sqlite` in place of one
+PerfDB. A directory that holds runs or another result is refused before
+any site measures. The last line of standard output is one JSON object
+with `status`, `request`, `files` and, for one PerfDB, `database`. The
+request is then recorded as delivered to that directory. Saving the
+result from there, for example as a workflow artifact, is the caller's
+step. The daemon keeps a delivered result until `retention_days` have
+passed, or for good without that setting, so the same command can fetch
+it again after a failed upload.
+
+If no daemon answers within the grace period, `collector-run` exits 3 and
+the calling command collects on its own machine. Keep GPUs out of a job
+that reaches the socket. With the daemon down, the command would
+otherwise measure on GPUs that the sites' own jobs may be using.
+
 ## Workflows and environment
 
-`collect.yml` submits, waits, fetches and confirms the uploaded artifact.
+`collect.yml` checks out the commit, creates an empty PerfDB, runs
+`simopus collector --run` and uploads the PerfDB with its manifest. It
+never invokes the client, so it also collects on a runner that no daemon
+serves, in an environment that holds the collector runtime. A run can
+hold one collection for each combination of inputs. Its `site`,
+`gpu`, `framework`, `image`, `cpus`, `mem`, `minutes` and `retries` inputs
+reach the daemon through the variables below and mean nothing without
+one. The job runs the SimOpus CLI of the checked-out commit with
+`python3`, so its environment needs Python, Git and the Python packages
+SimOpus depends on. With a daemon it needs no GPU and no framework.
+`collect-sites.yml` pauses, resumes or aborts a site.
 `collect-cancel.yml` cancels a request or a named task and attempt. Both
-invoke the installed client. GitHub logs step environments. Treat inputs
-as public and use site aliases. Keep node, partition and reservation
-choices in site settings or the operator CLI. Assign dedicated runners
-the `collect-short` or `collect-wait` label and restrict access to them.
+invoke the installed client.
+
+GitHub logs step environments. Treat inputs as public and use site
+aliases. Keep node, partition and reservation choices in site settings or
+the operator CLI. Give the runners that collect the `collect` label. A
+job holds its runner until the collection ends. Give one runner that
+reaches the socket the `collect-control` label for the other two
+workflows, and restrict access to all of them.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SIMOPUS_COLLECTION_SOCKET` | Daemon socket default | Client socket, overridden by `--socket` |
+| `SIMOPUS_COLLECTION_SOCKET` | Daemon socket default | Client socket, overridden by `--socket`. Its presence makes `simopus collector --run` ask the daemon |
+| `SIMOPUS_COLLECTION_SITE` | Daemon default site | Site of a `collector-run` request |
+| `SIMOPUS_COLLECTION_GPU`, `SIMOPUS_COLLECTION_FRAMEWORK`, `SIMOPUS_COLLECTION_IMAGE` | Daemon defaults | Measurement conditions of a `collector-run` request |
+| `SIMOPUS_COLLECTION_CPUS`, `SIMOPUS_COLLECTION_MEM`, `SIMOPUS_COLLECTION_MINUTES` | Site settings | Resource overrides of a `collector-run` request |
+| `SIMOPUS_COLLECTION_RETRIES` | Daemon default | Automatic retries of a `collector-run` request |
+| `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |
+| `SIMOPUS_COLLECTION_IN_CONFIG`, `SIMOPUS_COLLECTION_IN_PLAN`, `SIMOPUS_COLLECTION_IN_RUNNER` | Set by `collect.yml` | Inputs of the workflow for its shell steps |
+| `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by `collect.yml` | PerfDB directory, artifact name and artifact link of a job |
+| `SIMOPUS_COLLECTION_OPERATION`, `SIMOPUS_COLLECTION_TO` | Set by `collect-sites.yml` | Operation and target site. The site itself is in `SIMOPUS_COLLECTION_SITE` |
+| `SIMOPUS_COLLECTION_REQUEST`, `SIMOPUS_COLLECTION_TASK`, `SIMOPUS_COLLECTION_ATTEMPT` | Set by `collect-cancel.yml` | What to cancel |
 | `SIMOPUS_COLLECTION_DEVICES` | Empty | Comma-separated device paths set by the launcher for Slurm |
 | `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | 1 | Parallel hash workers, 1 to 32, limited by CPU affinity |
 | `SIMOPUS_COLLECTION_TIMEOUT` | 1800 seconds | Isolation deadline supplied to the offline commands |
 | `SIMOPUS_COLLECTION_SOURCE` | Unset | Full clone for the integration tests |
-| `SIMOPUS_PERFDB_DIR` | `/perfctl/work` in the worker | Attempt database directory. Builder and merger use the bundle root |
+| `SIMOPUS_PERFDB_DIR` | `/perfctl/work` in the worker | Attempt database directory. Builder and merger use the bundle root. `collector-run` delivers there when its command names no directory |
 | `SIMOPUS_SCRATCH_DIR`, `SIMOPUS_CACHE_DIR` | `/tmp/pc/s`, `/tmp/pc/c` | Worker scratch and cache directories |
 | `PATH`, `HOME`, `USER`, `LOGNAME` | Host values if present | Detached worker search path and account context |
 | `XDG_RUNTIME_DIR`, `TMPDIR` | Host values if present | Runtime session and temporary directory for the worker |

@@ -4,6 +4,7 @@ The isolated builder and merger run as separate processes, exactly as in a
 deployment. Only the hardware is simulated, inside the collector's subprocess.
 """
 
+import io
 import json
 import os
 import sqlite3
@@ -369,3 +370,43 @@ def test_profile_build_survives_source_loss_and_refuses_changed_inputs(
     bundle = Path(site["root"]) / "builds" / fixed["revision"] / "auto"
     assert read(bundle / "bundle.json")["revision"] == fixed["revision"]
     assert not (bundle / ".git").exists()
+
+
+def test_collector_command_is_collected_and_fills_its_perfdb(
+    direct, sock, tmp_path, monkeypatch
+):
+    from simopus.cli import main as simopus
+    from simopus_collection_daemon import client
+    from test_daemon_delivery import operating
+
+    daemon, site = direct
+    daemon.cfg["socket"] = sock
+    cpu_samples(monkeypatch, 3)
+    out = tmp_path / "result" / "perfdb"
+    # The new PerfDB of a workflow job, made by the code that asks for the collection.
+    assert simopus(["perfdb", "--init", "--perfdb-dir", str(out)]) == 0
+    assert rows(out / "perfdb.sqlite", "select count(*) from run") == [(0,)]
+    command = ["--config", str(GEMM), "--perfdb-dir", str(out)]
+    log = io.StringIO()
+    with operating(daemon, {"test": site}):
+        code = client.collector_run(
+            sock,
+            command,
+            git(source, "rev-parse", "HEAD"),
+            grace=0,
+            interval=0.01,
+            environ={},
+            log=log,
+        )
+    assert code == 0, log.getvalue()
+    # The directory now holds what a collection on this machine would have left.
+    assert rows(
+        out / "perfdb.sqlite", "select count(*), min(latency_ms) from gemm"
+    ) == [(8, 3.0)]
+    assert rows(out / "perfdb.sqlite", "select status from run") == [("completed",)]
+    assert simopus(["perfdb", "--list", "--perfdb-dir", str(out)]) == 0
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["input"]["name"] == "gemm.yaml"
+    assert manifest["revision"] == git(source, "rev-parse", "HEAD")
+    [request] = daemon.handler.status()["requests"]
+    assert request["status"] == "DELIVERED"
