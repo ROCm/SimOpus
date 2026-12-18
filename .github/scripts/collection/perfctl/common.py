@@ -16,10 +16,14 @@ class InvalidReceipt(OSError):
     """A file of the wrong type cannot be repaired by retrying a read."""
 
 
-def open_regular(path):
-    """Validate and read the same descriptor, including for removable scratch."""
+def open_regular(path, *, follow=False):
+    """Validate and read the same descriptor, including for removable scratch.
+
+    A receipt is never a link. A model file may be one, as in a Hugging Face cache.
+    """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
+        fd = os.open(path, flags)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENXIO, errno.ENODEV, errno.EISDIR):
             raise InvalidReceipt(

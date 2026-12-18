@@ -363,6 +363,78 @@ echo idle >> {tmp_path}/scans
     assert (tmp_path / "scans").read_text().splitlines() == ["idle"]
 
 
+SHARED = ["/dev/kfd", *(f"/dev/dri/renderD{n}" for n in (129, 137, 145, 153))]
+
+
+def test_shared_site_gives_a_measurement_the_first_idle_gpus(tmp_path):
+    check, scans = tmp_path / "check", tmp_path / "scans"
+    # The second and the fourth GPU are in use.
+    executable(
+        check,
+        f"""
+echo "$*" >> {scans}
+for device; do
+  case "$device" in /dev/dri/renderD137 | /dev/dri/renderD153) exit 1 ;; esac
+done
+""",
+    )
+    one = worker.idle_devices(str(check), SHARED, 1)
+    assert one == ["/dev/kfd", "/dev/dri/renderD129"]
+    # One GPU is scanned once. Several are scanned once more together.
+    assert scans.read_text().splitlines() == [" ".join(one)]
+    scans.unlink()
+    two = worker.idle_devices(str(check), SHARED, 2)
+    assert two == ["/dev/kfd", "/dev/dri/renderD129", "/dev/dri/renderD145"]
+    assert scans.read_text().splitlines() == [
+        "/dev/kfd /dev/dri/renderD129",
+        "/dev/kfd /dev/dri/renderD137",
+        "/dev/kfd /dev/dri/renderD145",
+        " ".join(two),
+    ]
+    assert worker.idle_devices(str(check), SHARED, 3) is None
+    assert worker.idle_devices(str(check), SHARED[:3], 2) is None
+
+
+@pytest.mark.parametrize("gpus", [1, 2, 4, 5])
+def test_shared_site_places_what_its_gpus_can_hold(lab, tmp_path, monkeypatch, gpus):
+    site, _, _ = shared_site(lab, tmp_path, monkeypatch)
+    site.config.update(gpu_count=4, devices=SHARED)
+    meta = dict(
+        image=site.config["images"][0],
+        gpu=site.config["gpu"],
+        parts={"flash": {"gpus": gpus}},
+    )
+    if gpus > 4:
+        with pytest.raises(ValueError, match="insufficient GPUs"):
+            site.check_placement(meta, "flash")
+    else:
+        site.check_placement(meta, "flash")
+
+
+def test_shared_site_runs_on_the_idle_gpus_alone(lab, tmp_path, monkeypatch):
+    site, check, intent = shared_site(lab, tmp_path, monkeypatch)
+    site.config.update(gpu_count=4, devices=SHARED)
+    (tmp_path / "site.json").write_text(json.dumps(site.config))
+    seen = tmp_path / "devices"
+    executable(
+        tmp_path / "docker",
+        f"""
+previous=
+for argument; do
+  if [ "$previous" = --device ]; then echo "$argument" >> {seen}; fi
+  previous=$argument
+done
+exec {tmp_path}/podman "$@"
+""",
+    )
+    busy = "/dev/dri/renderD129"
+    executable(check, f'for device; do test "$device" != {busy} || exit 1; done')
+    site.submit(intent)
+    wait_for(site.folder(intent["attempt"]) / "complete.json")
+    # The measurement of one GPU saw the first idle one. The verifier saw none.
+    assert seen.read_text().split() == ["/dev/kfd", "/dev/dri/renderD137"]
+
+
 def test_slurm_rejects_direct_idle_policy(lab):
     with pytest.raises(ValueError, match="idle_check"):
         Site(dict(lab[1], backend="slurm", idle_check="/check"))

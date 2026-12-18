@@ -263,7 +263,15 @@ def batch_options(config, intent):
     requested = requested_gpus(config, gpus)
     # Validation before the claim and the native submission both pass through
     # here, so neither can see a different set of flags.
-    config = config | overrides(config, intent)
+    replaced = overrides(config, intent)
+    # A site can size a job by its GPUs, so that a measurement of several GPUs
+    # gets its multiple. A request for the whole job stands in place of that.
+    share = {
+        key: config[key]
+        for key, whole in (("mem_per_gpu", "mem"), ("cpus_per_gpu", "cpus_per_task"))
+        if gpus and key in config and whole not in replaced
+    }
+    config = config | replaced
     flags = [
         "--job-name=pc-" + aid,
         "--comment=perfctl-" + aid,
@@ -287,12 +295,19 @@ def batch_options(config, intent):
         )
         hours, minutes = divmod(config["minutes"], 60)
         flags.append(f"--time={hours:02d}:{minutes:02d}:00")
-    if "mem" in config:
+    if "mem_per_gpu" in share:
+        require(memory(share["mem_per_gpu"]) > 0, "invalid mem_per_gpu")
+        flags.append("--mem-per-gpu=" + str(share["mem_per_gpu"]))
+    elif "mem" in config:
         memory(config["mem"])
         flags.append("--mem=" + str(config["mem"]))
     if not gpus:
         count = host_cpu_count(config)
         flags.append(f"--cpus-per-task={config.get('host_cpus_per_task', count)}")
+    elif "cpus_per_gpu" in share:
+        cpus = share["cpus_per_gpu"]
+        require(type(cpus) is int and cpus > 0, "invalid cpus_per_gpu")
+        flags.append(f"--cpus-per-gpu={cpus}")
     elif "cpus_per_task" in config:
         cpus = config["cpus_per_task"]
         require(type(cpus) is int and cpus > 0, "invalid cpus_per_task")

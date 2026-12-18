@@ -1,0 +1,10 @@
+schema_version: 3
+description: Standalone BF16 GEMM sweep
+collect:
+  gemm:
+    op: gemm
+    grid:
+      m: [1, 16, 128, 1024]
+      n: [4096, 8192]
+      k: [4096, 8192]
+      quant: [bfloat16]

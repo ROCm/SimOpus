@@ -102,13 +102,9 @@ def test_replacement_between_stat_and_open_fails(tree, monkeypatch, symlink):
         return original(file, observed, cache)
 
     monkeypatch.setattr(models, "content_digest", swap)
-    if symlink:
-        with pytest.raises(OSError) as caught:
-            models.manifest(tree, hashes=True)
-        assert caught.value.errno == errno.ELOOP
-    else:
-        with pytest.raises(ValueError, match="model file changed before hashing"):
-            models.manifest(tree, hashes=True)
+    # A link is read as the file it names, which is another file than the listed one.
+    with pytest.raises(ValueError, match="model file changed before hashing"):
+        models.manifest(tree, hashes=True)
 
 
 def test_directory_change_during_parallel_hash_fails(tree, monkeypatch):

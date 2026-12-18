@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from .build import InputError, describe_bundle, inspect_bundle, prepare
 from .common import digest, encode, name, require, sha, sync
-from .models import fingerprint, identities, verify_models
+from .models import approved, fingerprint, held, identities, verify_models
 
 MAX_HEADER = 1 << 20
 MAX_ARCHIVE = 2 << 30
@@ -162,11 +162,11 @@ def builder(settings, source, out):
                 # bundle is served only while the same replica is still allowed.
                 cached = inspect_bundle(bundle)
                 paths = cached["model_paths"]
-                if not set(paths.values()) <= set(policy.get("models", [])):
+                if not approved(paths.values(), policy.get("models", [])):
                     out.write(encode({"error": "undeclared model files"}))
                     return
                 if (
-                    identities(paths, cache=root / "verified-models")
+                    identities(held(paths), cache=root / "verified-models")
                     != cached["models"]
                 ):
                     # Take it out in one step. A crash while deleting in place
@@ -218,7 +218,7 @@ def builder(settings, source, out):
                     )
                 meta = inspect_bundle(candidate)
                 require(
-                    set(meta["model_paths"].values()) <= allowed,
+                    approved(meta["model_paths"].values(), allowed),
                     "undeclared model files",
                 )
                 require(
@@ -341,7 +341,7 @@ def check_installation(meta, settings, mounts):
         "unapproved execution image",
     )
     require(
-        set(meta["model_paths"].values()) <= mounts.keys(),
+        approved(meta["model_paths"].values(), mounts),
         "unapproved model mount",
     )
 

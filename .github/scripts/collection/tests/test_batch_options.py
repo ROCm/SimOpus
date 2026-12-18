@@ -59,3 +59,52 @@ def test_native_resource_defaults():
     options = batch.batch_options({"backend": "slurm"}, INTENT)
     assert "--gpus=2" in options
     assert not any(f.startswith(("--mem=", "--time=")) for f in options)
+
+
+def test_site_sizes_a_job_by_its_gpus_unless_the_request_sizes_it():
+    site = dict(
+        backend="slurm",
+        mem="48G",
+        cpus_per_task=8,
+        mem_per_gpu="350G",
+        cpus_per_gpu=16,
+        host_cpus="1-3",
+        host_partition="host",
+        overrides={"mem": "0", "cpus_per_task": 256, "minutes": 60},
+    )
+
+    def sized(intent):
+        flags = batch.batch_options(site, intent)
+        return sorted(f for f in flags if f.startswith(("--mem", "--cpus")))
+
+    # A measurement of two GPUs gets twice the share of one.
+    assert sized(INTENT) == ["--cpus-per-gpu=16", "--mem-per-gpu=350G"]
+    # A host measurement has no GPU to size it by.
+    assert sized(dict(INTENT, spec={"gpus": 0})) == ["--cpus-per-task=3", "--mem=48G"]
+    assert sized(dict(INTENT, resources={"mem": "900G"})) == [
+        "--cpus-per-gpu=16",
+        "--mem=900G",
+    ]
+    assert sized(dict(INTENT, resources={"cpus_per_task": 64, "minutes": 30})) == [
+        "--cpus-per-task=64",
+        "--mem-per-gpu=350G",
+    ]
+    del site["mem_per_gpu"], site["cpus_per_gpu"]
+    assert sized(INTENT) == ["--cpus-per-task=8", "--mem=48G"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        *({"mem_per_gpu": v} for v in (None, True, -1, "0", 0, "1g", "8G --mem=0")),
+        *({"cpus_per_gpu": v} for v in (None, True, 0, -2, "16", 1.5)),
+    ],
+)
+def test_reject_invalid_shares_of_a_gpu(options):
+    with pytest.raises(ValueError):
+        batch.batch_options(dict(backend="slurm", **options), INTENT)
+    # A host measurement does not read them.
+    batch.batch_options(
+        dict(backend="slurm", host_cpus="1-3", host_partition="host", **options),
+        dict(INTENT, spec={"gpus": 0}),
+    )

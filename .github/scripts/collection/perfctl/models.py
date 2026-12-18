@@ -8,7 +8,7 @@ import shlex
 import struct
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .common import encode, open_regular, publish, read, require, stream_digest
 
@@ -55,7 +55,7 @@ def verity_measurement(fd):
 
 def content_digest(file, observed, cache):
     # Measure and read the same descriptor even if a path is replaced.
-    with open_regular(file) as stream:
+    with open_regular(file, follow=True) as stream:
         fd = stream.fileno()
         info = os.fstat(fd)
         require(
@@ -93,11 +93,25 @@ def hash_workers():
 
 
 def model_files(root):
-    for file in sorted(root.rglob("*")):
-        require(not file.is_symlink(), "materialize model links before preparation")
-        if file.is_dir():
-            continue
-        require(file.is_file(), "unexpected model file")
+    """List the files of a model tree in the order of their names.
+
+    A link stands for the file or folder it names, as the collector reads it. A
+    snapshot of a Hugging Face cache consists of such links.
+    """
+
+    def walk(folder, above):
+        info = folder.stat()
+        here = (info.st_dev, info.st_ino)
+        # A link to a folder above it would have no end.
+        require(here not in above, "model folder links to itself")
+        for entry in folder.iterdir():
+            if entry.is_dir():
+                yield from walk(entry, above | {here})
+            else:
+                require(entry.is_file(), "unexpected model file")
+                yield entry
+
+    for file in sorted(walk(root, frozenset())):
         yield file, file.stat()
 
 
@@ -107,8 +121,7 @@ def manifest(directory, *, hashes, cache=None):
         root.is_absolute()
         and ":" not in str(root)
         and root.is_dir()
-        and root.parent != root
-        and not root.is_symlink(),
+        and root.parent != root,
         "invalid model directory",
     )
 
@@ -146,19 +159,60 @@ def identities(paths, *, hashes=True, cache=None):
     return {role: seen[path] for role, path in paths.items()}
 
 
+def mount(path, mounts):
+    """Return the mounted directory a model path is in, and what a host mounts there.
+
+    A host names a model directory itself or a directory above it. A Hugging Face
+    cache is named whole, because its snapshots link into folders beside them.
+    """
+    here = PurePosixPath(path)
+    for root in sorted(mounts or {}, key=len, reverse=True):
+        if here.is_relative_to(root):
+            # ".." would lead out of the directory the host named.
+            require(".." not in here.parts, "invalid model path")
+            return root, mounts[root]
+    return None
+
+
+def approved(paths, allowed):
+    """Tell whether every model path is a directory a host allows, or is in one."""
+    return all(mount(path, dict.fromkeys(allowed)) for path in paths)
+
+
+def replica(path, mounts):
+    """Return where a host keeps the model directory a bundle names."""
+    found = mount(path, mounts)
+    if found is None:
+        return path
+    root, local = found
+    rest = PurePosixPath(path).relative_to(root)
+    return local if rest == PurePosixPath(".") else str(PurePosixPath(local) / rest)
+
+
+def held(paths):
+    """Return the model directories this host holds, of those a job names.
+
+    A build records the identity of the models it is shown, and every site then
+    checks its replica against it. A model that only a site holds is named by its
+    path alone: nothing reads it before the collector does.
+    """
+    return {role: path for role, path in paths.items() if Path(path).is_dir()}
+
+
 def model_paths(meta, mounts=None):
+    """Return where this host keeps each model whose identity the bundle records."""
     paths = meta.get("model_paths", {})
     require(
         not meta.get("checkpoint") or meta["checkpoint"] in paths.values(),
         "unbound model checkpoint",
     )
-    require(paths.keys() == meta.get("models", {}).keys(), "unbound model identity")
-    mounts = mounts or {}
-    translated = {role: mounts.get(path, path) for role, path in paths.items()}
+    known = meta.get("models", {})
+    require(known.keys() <= paths.keys(), "unbound model identity")
+    translated = {role: replica(path, mounts) for role, path in paths.items()}
     require(
         meta.get("image") or translated == paths, "model remapping needs a container"
     )
-    return translated
+    return {role: translated[role] for role in known}
 
 
 def verify_models(meta, mounts=None, *, cache=None, proof=None):
