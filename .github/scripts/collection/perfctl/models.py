@@ -243,10 +243,6 @@ def held(paths):
 def model_paths(meta, mounts=None):
     """Return where this host keeps each model whose identity the bundle records."""
     paths = meta.get("model_paths", {})
-    require(
-        not meta.get("checkpoint") or meta["checkpoint"] in paths.values(),
-        "unbound model checkpoint",
-    )
     known = meta.get("models", {})
     require(known.keys() <= paths.keys(), "unbound model identity")
     translated = {role: replica(path, mounts) for role, path in paths.items()}

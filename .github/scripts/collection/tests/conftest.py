@@ -167,7 +167,6 @@ print(json.dumps(dict(status="collection_complete",invocation_id=1,runs=[dict(ru
             parts={"gemm": spec},
             gpu="mi355x",
             framework="0.5.22",
-            checkpoint=None,
             image=None,
             files=inventory(root),
         ),

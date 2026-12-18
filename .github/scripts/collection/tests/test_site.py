@@ -78,7 +78,7 @@ def test_no_reexecution_after_scratch_loss(lab):
 
 def test_container_contract(tmp_path, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "private")
-    meta = dict(image="test@sha256:" + "a" * 64, checkpoint="/models/immutable")
+    meta = dict(image="test@sha256:" + "a" * 64)
     command, env = worker.command(
         tmp_path, tmp_path / "scratch", meta, ["-m", "simopus"]
     )

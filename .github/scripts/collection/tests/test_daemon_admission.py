@@ -203,7 +203,7 @@ INVALID = [
     {"request": 7},
     {"input": None},
     {"input": "tiny"},
-    {"input": {"kind": "family", "name": "tiny"}},
+    {"input": {"kind": "bundle", "name": "tiny"}},
     {"input": {"kind": "profile"}},
     {"input": {"kind": "profile", "name": "../tiny"}},
     {"input": {"kind": "profile", "name": "tiny", "text": "job"}},

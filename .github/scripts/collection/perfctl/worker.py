@@ -399,7 +399,6 @@ def command(root, work, meta, args):
     require(meta["image"], "container image required")
     source, output = CONTAINER_ROOT, CONTAINER_WORK
     env = environment(source, output)
-    env.update(meta.get("runtime_env", {}))
     env["SIMOPUS_PERFDB_DIR"] = str(output)
     # Only the read-only bundle, checkpoint and this attempt's scratch enter the container.
     runtime = meta.get("runtime", "podman")
@@ -451,12 +450,7 @@ def command(root, work, meta, args):
     if runtime == "podman":
         cmd.extend(["--http-proxy=false", "--userns=keep-id"])
     if measuring:
-        for key, value in meta.get("engine_env", {}).items():
-            require(
-                key not in env or env[key] == value,
-                f"engine_env conflicts with bundle runtime_env for {key}",
-            )
-            env[key] = value
+        env.update(meta.get("engine_env", {}))
         if placement := meta.get("placement"):
             cmd.extend(
                 [

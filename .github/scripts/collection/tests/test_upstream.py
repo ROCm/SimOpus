@@ -105,56 +105,17 @@ def test_completed_run_with_unsupported_points_is_rejected(gemm, tmp_path, monke
     assert "gemm missing 4" in (output / "coverage.log").read_text()
 
 
+JOBS = Path(__file__).parents[1] / "jobs"
+LABEL = "deepseek-v4-1-flash-dspark_segments"
+PARTS = [f"00-tp2-{LABEL}", f"01-tp4-{LABEL}"]
+
+
 @pytest.fixture(scope="module")
-def family(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("flash")
-    checkpoint = folder / "checkpoint"
-    checkpoint.mkdir()
-    (checkpoint / "config.json").write_text("{}")
-    root = folder / "bundle"
-    prepare(
-        Path(source), root, family=True, framework="0.5.21", checkpoint=str(checkpoint)
-    )
+def flash(tmp_path_factory):
+    """The DeepSeek V4.1 Flash job of the repository: a part for each Engine size."""
+    root = tmp_path_factory.mktemp("flash") / "bundle"
+    prepare(Path(source), root, config=JOBS / "deepseek-v41-flash.yaml", split=True)
     return root
-
-
-def test_plans(family, tmp_path):
-    default = tmp_path / "default"
-    prepare(
-        Path(source),
-        default,
-        family=True,
-        checkpoint=inspect_bundle(family)["checkpoint"],
-    )
-    assert not inspect_bundle(default)["runtime_env"]
-    assert inspect_bundle(family)["runtime_env"]["SGLANG_USE_AITER"] == "1"
-    parts = inspect_bundle(family)["parts"]
-    assert parts.keys() == inspect_bundle(default)["parts"].keys()
-    assert [sum(p["gpus"] == n for p in parts.values()) for n in (2, 4, 0)] == [7, 4, 1]
-    assert [
-        sum(p["points"] for p in parts.values() if p["gpus"] == n) for n in (2, 4, 0)
-    ] == [687, 614, 128]
-    for name, spec in parts.items():
-        path = family / spec["input"]
-        assert digest(path) == spec["digest"]
-        plan = read(path)
-        assert plan["platform"]["framework_build"] == "0.5.21"
-        assert len(plan["runs"]) == 1
-        assert plan["launch"]["engine_arguments"].get("tp_size", 0) == spec["gpus"]
-        if name != "prompts":
-            assert spec["gpus"] in (2, 4)
-
-
-def test_prompt_collection(family, tmp_path, monkeypatch):
-    cpu_samples(monkeypatch, 1)
-    result = tmp_path / "prompts"
-    marker = local(family, "prompts", tmp_path / "scratch", result)
-    assert marker["state"] == "SEALED", marker
-    with worker.database(result / "perfdb.sqlite") as db:
-        assert db.execute("select count(*) from server_prompt").fetchone() == (128,)
-        command, plan = db.execute("select command, plan from invocation").fetchone()
-        assert json.loads(command)[:4] == ["simopus", "collector", "--run", "--plan"]
-        assert json.loads(plan) == read(family / "plans/prompts.json")
 
 
 def run_helper(bundle, work, script, *args, database=None):
@@ -195,27 +156,26 @@ def test_wrong_gemm_shape_with_same_row_count(gemm, tmp_path, monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def segments(family, tmp_path_factory):
-    """Check all selected DSpark work before using the synthetic files in a merge."""
+def segments(flash, tmp_path_factory):
+    """Check all DSpark work of the job before using the synthetic files in a merge."""
     base = tmp_path_factory.mktemp("segments")
-    meta = inspect_bundle(family)
+    meta = inspect_bundle(flash)
+    assert list(meta["parts"]) == PARTS
     sources = {}
     for part, spec in meta["parts"].items():
-        if part == "prompts":
-            continue
         folder = base / part
         folder.mkdir()
-        plan = family / spec["input"]
+        plan = flash / spec["input"]
         made = run_helper(
-            family,
+            flash,
             folder,
             Path(__file__).with_name("segment_fixture.py"),
-            family / "perfdb.sqlite",
+            flash / "perfdb.sqlite",
             plan,
         )
         assert made.returncode == 0, made.stderr
         verified = run_helper(
-            family, folder, family / "bridge.py", meta["revision"], folder, plan
+            flash, folder, flash / "bridge.py", meta["revision"], folder, plan
         )
         assert verified.returncode == 0, verified.stderr
         sources[part] = folder / "perfdb.sqlite"
@@ -226,20 +186,17 @@ def segments(family, tmp_path_factory):
     return sources
 
 
-def test_full_family_merge(family, segments, tmp_path, monkeypatch):
-    cpu_samples(monkeypatch, 1)
-    prompts = tmp_path / "prompts"
-    assert local(family, "prompts", tmp_path / "scratch", prompts)["state"] == "SEALED"
-    sources = [*segments.values(), prompts / "perfdb.sqlite"]
+def test_parts_of_the_flash_job_merge(flash, segments, tmp_path):
+    sources = list(segments.values())
     before = [digest(path) for path in sources]
     target = tmp_path / "merged/perfdb.sqlite"
     merged = run_helper(
-        family,
+        flash,
         tmp_path,
-        family / "scripts/perfdb/merge_release.py",
+        flash / "scripts/perfdb/merge_release.py",
         target,
         *sources,
-        database=family,
+        database=flash,
     )
     assert merged.returncode == 0, merged.stderr
     assert [digest(path) for path in sources] == before
@@ -248,23 +205,22 @@ def test_full_family_merge(family, segments, tmp_path, monkeypatch):
         assert db.execute("pragma foreign_key_check").fetchall() == []
         assert db.execute(
             "select count(*), count(distinct invocation_id), count(distinct stack_id) from run"
-        ).fetchone() == (12, 12, 1)
-        assert db.execute("select count(*) from dspark_work").fetchone() == (1301,)
+        ).fetchone() == (2, 2, 1)
+        assert db.execute("select count(*) from dspark_work").fetchone() == (1247,)
         assert db.execute("select count(*) from dspark_work_segment").fetchone() == (
-            5631,
+            5361,
         )
-        assert db.execute("select count(*) from server_prompt").fetchone() == (128,)
 
 
-@pytest.mark.parametrize("part", ["tp2-1015808", "tp4-0"])
-def test_segment_coverage(family, segments, tmp_path, part):
-    plan = family / "plans" / f"{part}.json"
+@pytest.mark.parametrize("part", PARTS)
+def test_segment_coverage(flash, segments, tmp_path, part):
+    plan = flash / "plans" / f"{part}.json"
     path = tmp_path / "perfdb.sqlite"
-    revision = inspect_bundle(family)["revision"]
+    revision = inspect_bundle(flash)["revision"]
 
     def verify():
         return run_helper(
-            family, tmp_path, family / "bridge.py", revision, tmp_path, plan
+            flash, tmp_path, flash / "bridge.py", revision, tmp_path, plan
         )
 
     original = segments[part].read_bytes()
@@ -285,32 +241,3 @@ def test_segment_coverage(family, segments, tmp_path, part):
             assert db.execute(change).rowcount > 0
         invalid = verify()
         assert invalid.returncode == 3 and expected in invalid.stderr, invalid.stderr
-
-
-def test_separate_draft_is_bound_and_rechecked(family, tmp_path):
-    target = inspect_bundle(family)["checkpoint"]
-    draft = tmp_path / "draft"
-    draft.mkdir()
-    (draft / "config.json").write_text('{"draft":true}')
-    root = tmp_path / "separate"
-    prepare(
-        Path(source),
-        root,
-        family=True,
-        framework="0.5.21",
-        checkpoint=target,
-        draft=str(draft),
-    )
-    meta = inspect_bundle(root)
-    assert meta["model_paths"]["draft"] == str(draft)
-    assert {k: v for k, v in meta["models"].items() if k != "draft"} == inspect_bundle(
-        family
-    )["models"]
-    plan = read(root / "plans/tp2-0.json")
-    assert plan["launch"]["engine_arguments"]["speculative_draft_model_path"] == str(
-        draft
-    )
-    (draft / "config.json").write_text('{"draft":false}')
-    with pytest.raises(ValueError, match="model"):
-        local(root, "tp2-0", tmp_path / "private", tmp_path / "changed")
-    assert not (tmp_path / "changed/started").exists()

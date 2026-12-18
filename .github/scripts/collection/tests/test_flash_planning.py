@@ -24,49 +24,6 @@ def checkpoint(tmp_path):
     return str(folder)
 
 
-@pytest.mark.parametrize("framework", ["0.5.22", "0.5.21"])
-def test_family_engine_settings_by_tp(tmp_path, checkpoint, framework):
-    draft = tmp_path / "draft"
-    draft.mkdir()
-    (draft / "config.json").write_text("{}")
-    root = tmp_path / "bundle"
-    prepare(
-        Path(source),
-        root,
-        family=True,
-        framework=framework,
-        checkpoint=checkpoint,
-        draft=str(draft),
-    )
-    meta = inspect_bundle(root)
-    assert meta["model_paths"]["draft"] == str(draft)
-    assert bool(meta["runtime_env"]) == (framework == "0.5.21")
-    for spec in meta["parts"].values():
-        launch = read(root / spec["input"])["launch"]
-        engine = launch["engine_arguments"]
-        tp = spec["gpus"]
-        if not tp:
-            assert not engine and launch["timeout"] is None
-            continue
-        assert engine["tp_size"] == tp
-        assert engine["speculative_draft_model_path"] == str(draft)
-        assert launch["timeout"] == 43200
-        assert engine["chunked_prefill_size"] == 16384
-        if framework == "0.5.21":
-            # The InferenceX release keeps the same server settings at both sizes.
-            assert engine["cuda_graph_max_bs_decode"] == 64
-            assert engine["watchdog_timeout"] == 3600
-            expected = (64, 0.8, 2048)
-        else:
-            assert engine["kv_cache_dtype"] == "fp8_e4m3"
-            expected = {2: (64, 0.8, 2048), 4: (32, 0.7, 1024)}[tp]
-        assert (
-            engine["max_running_requests"],
-            engine["mem_fraction_static"],
-            engine["swa_prefix_tails"],
-        ) == expected
-
-
 @pytest.mark.parametrize(
     "collections,gpus",
     [(["server_prompt"], 0), (["server_prompt", "dspark_segments"], 2)],

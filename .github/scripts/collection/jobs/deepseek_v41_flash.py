@@ -6,32 +6,35 @@
 The work SimOpus plans for the family of the model is no product of axes: it
 follows from the scan points of the family. This writes those points as the
 entries of one collect job, each entry a product that holds family points
-only: the speculative worker segments at TP2 and at TP4. The Engine arguments
-and the pass limit are those of the release collection in `perfctl/planner.py`.
+only: the speculative worker segments at TP2 and at TP4.
 
-A job has one set of Engine arguments, so both sizes are measured with it. A
-job cannot name the attention variant of a decode step either: the decode
-points for which the family forces one are left out, and the script says how
-many on standard error.
+A job has one set of Engine arguments, so both sizes are measured with it:
+that of TP2 in `docs/developer/runbooks/dashboard-collections.md`, with an FP8
+KV cache. A job cannot name the attention variant of a decode step either: the
+decode points for which the family forces one are left out, and the script
+says how many on standard error.
 
 CHECKPOINT is where the collecting machine shows the weights.
 """
 
 import sys
 from collections import defaultdict
-from pathlib import Path
 
 import yaml
+from simopus.sdk.estimator.models.umd.scan_grids import get_worker_scan_points
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from perfctl.planner import V41, V41_ENGINE, V41_PASS_SECONDS  # noqa: E402
-from simopus.sdk.estimator.models.umd.scan_grids import (  # noqa: E402
-    get_worker_scan_points,
-)
-
+MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 FAMILY = "DEEPSEEKV41"
 SIZES = (2, 4)
+ENGINE = {
+    "chunked_prefill_size": 16384,
+    "kv_cache_dtype": "fp8_e4m3",
+    "max_running_requests": 64,
+    "mem_fraction_static": 0.8,
+    "swa_prefix_tails": 2048,
+}
+# Seconds one pass over the run points of an Engine may take.
+PASS_SECONDS = 43200
 HEAD = """\
 # Written by deepseek_v41_flash.py, which says what this job holds. Change the
 # script and write the job again.
@@ -99,7 +102,7 @@ def job(checkpoint):
     """Return the text of the job and the number of decode points it leaves out."""
     entries, forced = grids()
     collect = {
-        name: {"model": V41, "collections": ["dspark_segments"], "grid": grid}
+        name: {"model": MODEL, "collections": ["dspark_segments"], "grid": grid}
         for name, grid in entries.items()
     }
     # One entry names the directory of the model for all of them.
@@ -108,8 +111,8 @@ def job(checkpoint):
         "schema_version": 3,
         "description": "DeepSeek V4.1 Flash worker segments of the family grid, "
         "at TP2 and TP4",
-        "timeout": V41_PASS_SECONDS,
-        "engine_arguments": dict(V41_ENGINE),
+        "timeout": PASS_SECONDS,
+        "engine_arguments": dict(ENGINE),
         "collect": collect,
     }
     text = yaml.safe_dump(document, sort_keys=False, default_flow_style=None, width=160)

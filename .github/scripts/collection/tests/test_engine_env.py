@@ -103,24 +103,14 @@ def test_request_bundle_and_host_cannot_set_site_policy(lab, monkeypatch, site_p
     assert engine_flags(cmd) == sorted(f"{k}={v}" for k, v in expected.items())
 
 
-def test_matching_bundle_value_is_passed_once(tmp_path):
-    meta = dict(image=IMAGE, engine_env=ENGINE, runtime_env={"MAX_JOBS": "8"})
-    cmd, _ = worker.command(tmp_path, tmp_path / "work", meta, ["-m"])
-    assert engine_flags(cmd) == sorted(f"{k}={v}" for k, v in ENGINE.items())
-
-
-@pytest.mark.parametrize("policy", [ENGINE, {"MAX_JOBS": "0"}])
-def test_conflict_or_invalid_policy_after_admission_stops_before_launch(
-    lab, monkeypatch, policy
-):
+def test_invalid_policy_after_admission_stops_before_launch(lab, monkeypatch):
     cfg, settings, revision, *_ = lab
     bundle = Path(settings["root"]) / "builds" / revision / "tiny" / "bundle.json"
-    meta = dict(read(bundle), image=IMAGE, runtime_env={"SGLANG_SET_CPU_AFFINITY": "1"})
-    bundle.write_text(json.dumps(meta))
+    bundle.write_text(json.dumps(dict(read(bundle), image=IMAGE)))
     intent = staged(lab)
     site = Site(settings)
     site.submit(intent)
-    settings["engine_env"] = policy
+    settings["engine_env"] = {"MAX_JOBS": "0"}
     monkeypatch.setattr(
         worker, "collect", lambda *args: pytest.fail("unexpected launch")
     )
