@@ -10,8 +10,4 @@ jobs:
     uses: ./.github/workflows/collect.yml
     with:
       config: .github/scripts/collection/gemm.yaml
-      retries: '0'
-      site: cluster
-      gpu: mi355x
-      framework: 0.5.22.dev20261029+g1ab008f5b0
-      image: docker.io/lmsysorg/sglang-rocm@sha256:45607cdf504132c5c3529092ffbdbd65478013a97ae8fbef99dde6cf4cddd3a0
+      runner: collect-stock
