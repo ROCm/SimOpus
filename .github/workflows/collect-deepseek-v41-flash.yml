@@ -2,9 +2,10 @@
 # of its family, at TP2 and TP4: the job file below. The collecting machine
 # holds the weights and shows them where the job names the checkpoint.
 #
-# A Collection Daemon divides the job into one task for each Engine size and
-# cached prefix, and chooses the site that measures them. Without a Daemon
-# the collect command takes a job of one Engine size, and refuses this one.
+# A Collection Daemon divides the job into one task for each Engine size, an
+# Engine that loads the model once, and chooses the site that measures them.
+# Without a Daemon the collect command takes a job of one Engine size, and
+# refuses this one.
 name: Collect DeepSeek V4.1 Flash
 on:
   workflow_dispatch:
