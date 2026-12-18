@@ -1,0 +1,125 @@
+# Validation branch only: a first form of the status page of the Collection
+# Daemon. It asks the installed client for the sites, the requests and the
+# tasks of every request that is not finished, and writes them to the summary
+# of this run. Only aliases, task names, counts and states are written: what
+# names a node or a scheduler job stays on the Daemon's host.
+name: Collection status validation
+on:
+  push:
+    branches: [ci/collection-daemon-live]
+    paths: [.github/workflows/collect-status-live.yml]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  status:
+    # A runner that reaches the Daemon and never waits for a collection.
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Write the state of the Daemon to the summary
+        run: |
+          set -euo pipefail
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from collections import Counter
+          from datetime import datetime, timezone
+
+          FINISHED = ("DELIVERED", "CANCELLED")
+          # Task state -> mark and words, in the order a task passes them.
+          STATES = {
+              "PENDING": ("⚪", "waiting in the Daemon"),
+              "INTENT": ("⚪", "being sent to the site"),
+              "WAITING_FOR_SLOT": ("⚪", "waiting for a slot of the site"),
+              "QUEUED": ("🟡", "queued at the site"),
+              "RUNNING": ("🟢", "running"),
+              "UNKNOWN": ("❔", "state unknown, being checked"),
+              "STAGED": ("🔵", "measured, result being collected"),
+              "SEALED": ("🔵", "measured, result being collected"),
+              "ACCEPTED": ("✅", "accepted"),
+              "NEEDS_ATTENTION": ("❌", "needs a person"),
+          }
+
+
+          def ask(*arguments):
+              answer = subprocess.run(
+                  ["simopus-collection-daemon", *arguments, "--json"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              return json.loads(answer.stdout)
+
+
+          def run_link(request):
+              found = re.fullmatch(r"r([0-9]+)-[0-9a-f]{10}", request)
+              if not found:
+                  return f"`{request}`"
+              server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+              repository = os.environ.get("GITHUB_REPOSITORY", "")
+              return f"[run {found[1]}]({server}/{repository}/actions/runs/{found[1]})"
+
+
+          def when(text):
+              return text[:19].replace("T", " ") if text else ""
+
+
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          print(f"## Collection Daemon at {now} UTC\n")
+          print("### Sites\n")
+          print("| Site | Takes new work | Tasks at the site | Limit | Waiting in the Daemon |")
+          print("| --- | --- | ---: | ---: | ---: |")
+          for site in ask("sites")["sites"]:
+              state = f"paused since {when(site['since'])}" if site["paused"] else "yes"
+              limit = site["limit"] if site["limit"] is not None else "none"
+              print(f"| {site['site']} | {state} | {site['in_flight']} | {limit} | {site['queued']} |")
+          requests = ask("status")["requests"]
+          unfinished = [r for r in requests if r["status"] not in FINISHED]
+          print("\n### Requests\n")
+          print("| Workflow run | State | Admitted (UTC) | Tasks |")
+          print("| --- | --- | --- | ---: |")
+          for request in [*unfinished, *[r for r in requests if r["status"] in FINISHED][-5:][::-1]]:
+              print(
+                  f"| {run_link(request['request'])} | {request['status']} | "
+                  f"{when(request['admitted'])} | {request['tasks']} |"
+              )
+          for request in unfinished:
+              status = ask("status", request["request"])
+              tasks = status["tasks"]
+              counts = Counter(task["status"] for task in tasks)
+              print(f"\n### {run_link(status['request'])}: `{status['input']}` in {len(tasks)} tasks\n")
+              print(
+                  f"Site chosen by the Daemon: **{status['site']}**. "
+                  + ", ".join(
+                      f"{counts[state]} {words}"
+                      for state, (_, words) in STATES.items()
+                      if counts[state]
+                  )
+                  + ".\n"
+              )
+              # One mark for each task, in the order of the plan, by the GPUs it takes.
+              sizes = sorted({task["gpus"] for task in tasks})
+              print("| GPUs of a task | Tasks in plan order | Accepted |")
+              print("| ---: | --- | ---: |")
+              for size in sizes:
+                  group = [task for task in tasks if task["gpus"] == size]
+                  marks = "".join(STATES.get(task["status"], ("❔",))[0] for task in group)
+                  done = sum(task["status"] == "ACCEPTED" for task in group)
+                  print(f"| {size} | {marks} | {done} of {len(group)} |")
+              print("\n<details><summary>Every task</summary>\n")
+              print("| Task | GPUs | Site | State | Attempts | Retries left |")
+              print("| --- | ---: | --- | --- | ---: | ---: |")
+              for task in tasks:
+                  mark, words = STATES.get(task["status"], ("❔", task["status"]))
+                  print(
+                      f"| `{task['task']}` | {task['gpus']} | {task['site']} | {mark} {words} | "
+                      f"{task['attempts']} | {task['remaining']} |"
+                  )
+              print("\n</details>")
+          if not unfinished:
+              print("\nNo request is in progress.")
+          PY
