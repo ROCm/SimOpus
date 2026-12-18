@@ -245,16 +245,36 @@ def identity(point):
 
 
 def launches(routed):
-    """List every start of a measured target in plan order: work, unit, run points.
+    """List what can be measured apart, in plan order: work, unit, run points.
 
     The collect command executes each group of Task.starts() as a unit of its own.
+    A start of an Engine is divided once more, by cached prefix.
     """
     return [
-        (index, unit, points)
+        (index, unit, group)
         for index, (_, units) in enumerate(routed)
         for unit in units
         for points in unit.collection.task.starts(unit.points)
+        for group in prefix_groups(unit, points)
     ]
+
+
+def prefix_groups(unit, points):
+    """Divide the run points of one Engine start by the length of their cached prefix.
+
+    An Engine serves its run points one after the other, shortest prefix first, and
+    a request keeps its cache from point to point. Points behind the same prefix
+    belong together. Points behind another prefix start from a cache of their own
+    just as well, on an Engine of their own: the groups can run side by side.
+    """
+    if unit.collection.task.kind != "engine" or not all(
+        type(point.inputs.get("prefix_len")) is int for point in points
+    ):
+        return [points]
+    groups = {}
+    for point in points:
+        groups.setdefault(point.inputs["prefix_len"], []).append(point)
+    return [groups[prefix] for prefix in sorted(groups)]
 
 
 def started(routed):
@@ -403,6 +423,8 @@ def launch_parts(plan, routed, directory):
         )
         # Valid as a controller part name: no "/", and no dot to end on or repeat.
         label = re.sub("[^a-zA-Z0-9_-]+", "-", unit.label)
+        if len(prefix_groups(unit, unit.points)) > 1:
+            label = f"prefix-{points[0].inputs['prefix_len']}-{label}"
         key = f"{position:0{width}d}-{label}"[:80]
         launch = part_launch(plan.launch, defaults, unit.collection.task)
         text = json.dumps(
@@ -436,9 +458,10 @@ def launch_parts(plan, routed, directory):
 def inspect_input(kind, platform, argument, draft=None):
     """Plan one input: family, config or plan, or split-config or split-plan.
 
-    A split kind asks for one part per start of a measured target. Its answer
+    A split kind asks for one part for all that can be measured apart: each start
+    of a measured target, and each cached prefix of an Engine start. Its answer
     adds "parts" with their devices and run points, or says under "split" why an
-    input with several starts stays whole.
+    input that could be divided stays whole.
     """
     directory = resolve_perfdb_dir()
     with use_database(directory):

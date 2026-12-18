@@ -208,6 +208,7 @@ VRAM and at least 1 GiB of unexplained VRAM. A scan cannot reserve a GPU.
 | --- | --- | --- |
 | `account`, `partition`, `qos`, `reservation` | Scheduler defaults | Allocation account, GPU partition, service class and reservation |
 | `minutes`, `mem`, `cpus_per_task` | Scheduler defaults | Wall time, memory size and CPU count for GPU work |
+| `mem_per_gpu`, `cpus_per_gpu` | Unset | Memory size and CPU count for each GPU of a job, in place of `mem` and `cpus_per_task`. A measurement of several GPUs gets its multiple. A request that names memory or CPUs replaces the one it names |
 | `gpu_gres_type` | Untyped | GPU type passed with the requested count |
 | `whole_node` | False | Require a full GPU load matching capacity and request exclusive use |
 | `overrides` | None | Allowed partition and reservation lists and upper bounds for minutes, memory and CPUs |
@@ -281,6 +282,23 @@ takes one config, full plan or approved profile and a source revision.
 | `3` | `collector-run` found no daemon. The calling command collects by itself |
 | `69` | Daemon unreachable |
 | `75` | Wait deadline elapsed. The request can still be active |
+
+## Tasks
+
+The daemon divides a submitted job or plan into tasks that can be measured
+apart, and its sites measure as many of them side by side as they hold
+GPUs for. Each start of a measured target is a task: an operator sweep,
+the rank group of each size of a collective, an Engine. The run points of
+one Engine are divided once more, by the length of their cached prefix.
+An Engine serves the points behind one prefix from the same cache. The
+points behind another prefix start from a cache of their own just as
+well, on an Engine of their own, which loads the weights on other GPUs.
+
+The division is checked against the whole: the tasks together list and
+measure exactly what the input does, each under the same launch. An input
+that fails the check is one task. The daemon merges the PerfDBs of all
+tasks into the one it delivers. Set `max_in_flight` of a site entry to
+bound how many attempts the site holds at a time.
 
 ## Sites
 
