@@ -20,7 +20,7 @@ def run_options(role):
         f"--name=simopus-col-{role}-{uuid.uuid4().hex}",
         "--label=io.simopus.collection=ci",
         "--rm",
-        "--pull=never",
+        "--pull=missing",
         "--network=none",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",

@@ -29,7 +29,15 @@ from .common import (
 )
 from .containers import bounded_run, managed, resource_limits, run_options, stop_process
 from .delivery import MAX_DATABASE, MAX_INPUT
-from .models import approved, fingerprint, inputs, mount, prepare_weights, verify_models
+from .models import (
+    approved,
+    fingerprint,
+    inputs,
+    mount,
+    prepare_weights,
+    report_cache,
+    verify_models,
+)
 
 LOG_LIMIT = 1 << 20
 VERIFY_TIMEOUT = 120
@@ -877,7 +885,11 @@ def _execute(
                 ):
                     measurement["placement"] = host_placement(site, meta["image"])
                 cmd, env = command(root, work, measurement, args)
-                prepare_weights(meta, spec, site.get("model_downloads"))
+                try:
+                    prepare_weights(meta, spec, site.get("model_downloads"))
+                finally:
+                    if site.get("backend") == "slurm":
+                        report_cache(site, os.getenv("SLURMD_NODENAME"))
             except ValueError as error:
                 return fail(str(error), retryable=False)
             try:

@@ -95,6 +95,7 @@ entry either contains the local site's settings or selects an SSH gateway.
 | `framework`, `image` | `defaults` | Framework version and container image the site measures with. A direct input takes them, and the `gpu`, where the request and the plan name none. State all three for a site that measures another GPU model than `defaults` name |
 | `features` | Empty | List of supported request features |
 | `direct`, `resources` | Disabled | Feature names for submitted configs or plans and batch resource overrides |
+| `placement` | Disabled | Slurm feature for live resource queries, cache preferences and node controls. Requires matching `nodes` inventories and a gateway that supports `capacity` |
 | `max_in_flight` | Unlimited | Maximum active attempts at this site |
 | `interval` | Every round | Minimum seconds between site reconciliation passes |
 
@@ -115,7 +116,7 @@ sandbox uses a new tmpfs each time and stops before the daemon deadline.
 | Name in sandbox settings | Default | Meaning |
 | --- | --- | --- |
 | `runtime` | `docker` | The example supports Docker only |
-| `image` | Required | Locally available digest-pinned image with Git and GNU timeout |
+| `image` | Required | Digest-pinned image with Git and GNU timeout |
 | `environment` | Required | Read-only directory with `bin/python`, `bin/uv`, dependencies and `builder.json` |
 | `model_mounts` | Empty | Model directory of a job, or a directory above it, to the local directory a build reads there |
 | `limits` | No limits | CPU, memory, process and temporary storage caps |
@@ -151,10 +152,10 @@ there, or none.
 
 ## Site settings
 
-Every node the site lists must already hold every approved image in the
-worker account's local runtime store. Collectors and verifiers use
-`--pull=never`. Check all eligible nodes before enabling a digest, including
-any host that can verify a recovered result.
+The container runtime uses `--pull=missing` for each approved, digest-pinned
+image. On a cold node the host needs registry access and space in its local
+image store. The builder, merger, collector and verifier still run with
+`--network=none`. A pull failure cannot select a different image or tag.
 
 Link `current` to the release. Place `site.json` and a link to
 `current/collection-worker.sh` together in the site directory. For ROCm
@@ -170,7 +171,7 @@ to `site.json`.
 | `backend` | Required | `direct` or `slurm` |
 | `root`, `scratch` | Required | Durable bundles and receipts, and writable attempt workspace |
 | `worker` | Required | Absolute path to the launcher link |
-| `nodes` | No named placement | Allowlist for explicit node names. Restrict unpinned scheduling separately in Slurm |
+| `nodes` | No named placement | Allowlist for named placements and inventory for the daemon when `placement` is enabled |
 | `gpu`, `gpu_count` | Required GPU class, no Slurm capacity check | GPU product and available count. Direct sites require both |
 | `images` | Empty | Approved execution images pinned by digest |
 | `runtime` | `podman` | Site container runtime, `podman` or `docker` |
@@ -178,7 +179,7 @@ to `site.json`.
 | `profiles` | No automatic profiles | Approved names. If omitted, preinstalled profiles remain available |
 | `direct_inputs` | False | Allow submitted configs and plans |
 | `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there. Absolute paths, none inside another |
-| `model_nodes` | Empty | Slurm site mapping from model ID to a node in `nodes` for tasks reading that model, including tokenizer-only tasks. An explicit placement takes precedence |
+| `model_nodes` | Empty | Initial Slurm cache hints from model ID to a node in `nodes`. A worker observation for the same Hub revision supersedes the hint |
 | `model_downloads` | Disabled | An absolute `python` executable and a `snapshots` mapping from approved model IDs to full Hub commit IDs |
 | `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
 | `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
@@ -298,6 +299,8 @@ takes one config, full plan or approved profile and a source revision.
 | `reroute` | All eligible tasks | Move work that has yet to start to the named site |
 | `cancel` | Entire request | Cancel the request or give both task and attempt |
 | `sites` | All sites | Show which sites are paused and their active and queued work |
+| `nodes` | Named site | Show node exclusions, scheduler capacity and cache hints. Use `--json` for revisions and timestamps |
+| `exclude`, `include` | Site and one or more nodes | Disable or enable nodes for new placements in a single operation |
 | `pause` | Named site | Give a site no new work. What it holds runs to its end |
 | `resume` | Named site | Give a paused site new work again |
 | `abort` | Queue again for the same site | Pause a site, stop what it holds and queue those tasks again |
@@ -385,8 +388,46 @@ its entry. The first of them for which the pinned SimOpus plans the input
 takes the request and all its tasks, so a model that the GPU of the
 default site does not support is collected at the site that supports it.
 When no site can plan the input, the request waits for a person and says
-what each site refused. Within a site, the scheduler of the site chooses
-the nodes and the GPUs of each task.
+what each site refused. The site scheduler allocates GPUs. It also chooses
+the node unless the request names one or the daemon uses live placement.
+
+### Slurm node placement
+
+Add `placement` to the daemon site's `features` and list the site's permitted
+nodes in both settings files. Leave node exclusions out of the launcher.
+The gateway reads Slurm state, GPU, CPU, memory and partition membership. It
+sizes each task with the same policy that generates its submission flags,
+including overrides and the GPU used to give a host timer device visibility.
+The daemon budgets queued and newly assigned tasks against that snapshot.
+If the inventory is unavailable or no enabled node has room, the task stays
+pending for the next round. Slurm can still queue a submission if another job
+takes resources between the query and the allocation.
+
+For a task loading trained weights, the daemon prefers an available node
+holding the requested snapshot. A busy cache holder never blocks placement
+on a free node. When needed, that node prepares its own approved snapshot.
+Each worker reports the local availability of approved revisions before
+measurement. These observations and the initial `model_nodes` entries are
+advisory. The collector checks the actual files on each use. A task reading
+only local configuration or tokenizer files can prefer those files and
+never fetches a model. Tasks reading neither have no model affinity.
+
+On the daemon host, use the private socket to inspect or change the policy.
+For example, to take two nodes out of service and later restore one, run
+
+```sh
+simopus-collection-daemon nodes cluster
+simopus-collection-daemon exclude cluster node4 node5
+simopus-collection-daemon include cluster node4
+simopus-collection-daemon nodes cluster --json
+```
+
+Changes persist across daemon restarts. The daemon checks exclusions when
+recording an intent and again before sending it. Work already submitted to
+Slurm continues. An explicitly requested node stays pinned and waits while
+excluded. Excluding every node holds new work until a node is enabled.
+These commands are for the operator client. As with other administrative
+commands, restrict access to the socket.
 
 ## Sites
 
@@ -510,6 +551,7 @@ workflows, and restrict access to all of them.
 | `PATH`, `HOME`, `USER`, `LOGNAME` | Host values if present | Detached worker search path and account context |
 | `XDG_RUNTIME_DIR`, `TMPDIR` | Host values if present | Runtime session and temporary directory for the worker |
 | `DOCKER_HOST`, `CONTAINER_HOST` | Runtime defaults | Host-side Docker and Podman endpoints |
+| `SLURMD_NODENAME` | Slurm node name | Identifies the allocated node for the cache report |
 | `SLURM_JOB_ID` | Unset | Allocation identity used by the launcher, worker and cgroup checks |
 | `SLURM_JOB_GPUS`, `SLURM_STEP_GPUS` | Unset | Physical job and step GPU ordinals from Slurm |
 | `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` | Unset | Runtime visibility masks checked against the allocation |

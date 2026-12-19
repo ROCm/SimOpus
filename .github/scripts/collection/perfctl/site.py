@@ -12,7 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .batch import (
+    allocation,
     batch_options,
+    node_capacity,
     host_cpu_count,
     native,
     observe_batch,
@@ -34,7 +36,14 @@ from .common import (
     sync,
 )
 from .delivery import BundleTransferError, header, install, send, ssh
-from .models import approved, check_downloads, check_mounts, identities, verify_models
+from .models import (
+    cache_hints,
+    approved,
+    check_downloads,
+    check_mounts,
+    identities,
+    verify_models,
+)
 from .worker import (
     RUNTIMES,
     approved_image,
@@ -138,6 +147,31 @@ class Site:
             self.check_placement(meta, part)
 
         return describe_bundle(folder)
+
+    def capacity(self, payload):
+        """Supply live counters and job sizes. Only the daemon chooses nodes."""
+        require(self.backend == "slurm", "placement requires Slurm")
+        jobs = payload.get("jobs", {})
+        require(isinstance(jobs, dict), "invalid job descriptions")
+        sizes = {}
+        for key, job in jobs.items():
+            try:
+                sizes[key] = allocation(self.config, job)[1]
+            except ValueError as error:
+                sizes[key] = {"error": str(error)}
+        # Read running job IDs first so their allocations are already reflected
+        # in the counters. A racing start can only defer work for one pass.
+        running = [
+            match[1]
+            for line in native(
+                ["squeue", "--me", "--noheader", "--format=%k|%T"]
+            ).splitlines()
+            if (match := re.fullmatch(r"perfctl-([a-f0-9]{32})[|]RUNNING", line))
+        ]
+        nodes = node_capacity(self.config)
+        for node, row in nodes.items():
+            row["cache"] = cache_hints(self.config, node)
+        return dict(nodes=nodes, jobs=sizes, running=running)
 
     def installed(self, intent):
         folder = self.bundle(intent)
@@ -268,7 +302,7 @@ class Site:
             require(stream is not None and "package" in payload, "missing package")
         elif action not in ("submit", "observe"):
             require(
-                action in {"describe", "cancel", "recover", "installed"},
+                action in {"describe", "cancel", "recover", "installed", "capacity"},
                 "invalid site operation",
             )
             return getattr(self, action)(payload)

@@ -215,6 +215,11 @@ class Daemon:
             ), None
         if op == "sites":
             return handler.site_list(), None
+        if op in ("nodes", "exclude", "include"):
+            require(
+                message.get("operator") is True, "node controls require an operator"
+            )
+            return handler.nodes(message.get("site"), op, message.get("nodes")), None
         if op == "pause":
             return handler.pause(message.get("site")), None
         if op == "resume":

@@ -12,6 +12,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from perfctl.build import checkpoint_needs
 from perfctl.common import name, publish, require
 from perfctl.delivery import receive
 
@@ -118,6 +119,7 @@ class Planner:
                 and 0 <= spec["gpus"] <= 4096,
                 "invalid task description",
             )
+            checkpoint_needs(spec)
         for key in ("bundle", "gpu", "framework"):
             require(isinstance(meta.get(key), str) and meta[key], f"missing {key}")
         require(re.fullmatch("[0-9a-f]{64}", meta["bundle"]), "invalid bundle digest")
@@ -180,6 +182,7 @@ class Planner:
         resolved.update({k: meta[k] for k in ("bundle", "image", "gpu", "framework")})
         resolved["wheel"] = meta.get("wheel")
         resolved["models"] = meta.get("models", {})
+        resolved["snapshots"] = meta.get("snapshots", {})
         if package:
             resolved["package"] = package
         self.store.add_tasks(

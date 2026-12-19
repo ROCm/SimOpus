@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS paused_sites (
     site TEXT PRIMARY KEY,
     since TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS excluded_nodes (
+    site TEXT NOT NULL,
+    node TEXT NOT NULL,
+    since TEXT NOT NULL,
+    PRIMARY KEY (site, node)
+);
 CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS attempts_by_status ON attempts(status);
 CREATE INDEX IF NOT EXISTS attempts_by_task ON attempts(task_id);
@@ -366,8 +372,8 @@ class SchedulerStore:
 
     # -- attempts ---------------------------------------------------------
 
-    def open_site(self, db, site):
-        """Fail a decision to give a site work if the site was paused meanwhile.
+    def open_site(self, db, site, node):
+        """Reject a new placement if the site or node was disabled meanwhile.
 
         A pause changes no row of a request. Asking in the transaction of the
         decision puts the two in one order: the pause came first and stops it,
@@ -375,11 +381,16 @@ class SchedulerStore:
         """
         if db.execute("SELECT 1 FROM paused_sites WHERE site=?", (site,)).fetchone():
             raise Conflict(f"site {site} is paused")
+        if db.execute(
+            "SELECT 1 FROM excluded_nodes WHERE site=? AND (node=? OR ?='')",
+            (site, node, node),
+        ).fetchone():
+            raise Conflict(f"node {node} is excluded at {site}")
 
     def create_attempt(self, task, intent):
         """Record the complete intent before any site hears about it."""
         with self.write() as db:
-            self.open_site(db, intent["site"])
+            self.open_site(db, intent["site"], intent["node"])
             self.insert(
                 db,
                 "attempts",
@@ -431,7 +442,7 @@ class SchedulerStore:
         """
         with self.write() as db:
             if sending:
-                self.open_site(db, attempt["site"])
+                self.open_site(db, attempt["site"], attempt["node"])
             if request is not None:
                 status = db.execute(
                     "SELECT status FROM requests WHERE request_id=?", (request["id"],)
@@ -496,6 +507,25 @@ class SchedulerStore:
             return self.one("requests", request_id)
 
     # -- sites ------------------------------------------------------------
+
+    def excluded_nodes(self):
+        rows = self.connection().execute("SELECT site,node,since FROM excluded_nodes")
+        return {(site, node): since for site, node, since in rows}
+
+    def set_excluded(self, site, nodes, excluded):
+        """Commit the entire operator change in one transaction, including repeats."""
+        with self.write() as db:
+            for node in nodes:
+                if excluded:
+                    db.execute(
+                        "INSERT OR IGNORE INTO excluded_nodes (site,node,since) VALUES (?,?,?)",
+                        (site, node, now()),
+                    )
+                else:
+                    db.execute(
+                        "DELETE FROM excluded_nodes WHERE site=? AND node=?",
+                        (site, node),
+                    )
 
     def pause_site(self, site):
         """Stop giving a site new work. Pausing a paused site changes nothing."""

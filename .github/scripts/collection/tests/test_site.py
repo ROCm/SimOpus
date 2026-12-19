@@ -82,7 +82,7 @@ def test_container_contract(tmp_path, monkeypatch):
     command, env = worker.command(
         tmp_path, tmp_path / "scratch", meta, ["-m", "simopus"]
     )
-    assert "--pull=never" in command and "--network=none" in command
+    assert "--pull=missing" in command and "--network=none" in command
     assert meta["image"] in command and "PYTHONPATH=/perfctl/bundle/lib" in command
     assert f"{tmp_path}:/perfctl/bundle:ro" in command
     assert f"{tmp_path}/scratch:/perfctl/work:rw" in command

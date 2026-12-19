@@ -374,7 +374,7 @@ def test_sandbox_and_worker_share_one_container_policy(tmp_path, monkeypatch):
         assert cmd[3:10] == [
             "--label=io.simopus.collection=ci",
             "--rm",
-            "--pull=never",
+            "--pull=missing",
             "--network=none",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
