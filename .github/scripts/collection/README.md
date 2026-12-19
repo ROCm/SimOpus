@@ -139,7 +139,7 @@ replica before it accepts a submission, before the measurement and after
 it, and refuses other content. That takes a replica with the same files on
 the build host, on the host of the site gateway and on every node. A
 model the build is not shown is named by its path alone. Nothing reads it
-then but the collector, so only the nodes that measure need to hold it.
+then until the assigned node prepares it for the collector.
 
 A link in a model directory is read as the file or folder it names. A
 snapshot of a Hugging Face cache links into folders beside it. Name the
@@ -178,10 +178,35 @@ to `site.json`.
 | `profiles` | No automatic profiles | Approved names. If omitted, preinstalled profiles remain available |
 | `direct_inputs` | False | Allow submitted configs and plans |
 | `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there. Absolute paths, none inside another |
+| `model_nodes` | Empty | Slurm site mapping from model ID to a node in `nodes` for tasks reading that model, including tokenizer-only tasks. An explicit placement takes precedence |
+| `model_downloads` | Disabled | An absolute `python` executable and a `snapshots` mapping from approved model IDs to full Hub commit IDs |
 | `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
 | `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
 | `engine_env` | Empty | Allowed measurement engine overrides listed below |
 | `group_add` | Empty | Additional measurement groups. Podman's `keep-groups` must stand alone |
+
+For automatic downloads install a reviewed SimOpus release and
+`huggingface_hub` in the site interpreter. Keep its packages and the account's
+saved Hugging Face token outside all mounts. For example, a site can set
+`model_downloads` to the following object.
+
+```json
+{
+  "python": "/opt/collection/hub/bin/python",
+  "snapshots": {
+    "deepseek-ai/DeepSeek-V4.1-Flash": "314113f8a7dadb388215396ba5fbee2c610a04d6"
+  }
+}
+```
+
+Mount the Hub cache root with `model_mounts`. Only a task that reads trained
+weights can prepare a snapshot below that root. The model ID, snapshot path
+and commit must match site policy. The isolated client reuses local files,
+then fetches missing weights on the allocated node. A model whose content
+the builder recorded still requires an identical preinstalled replica.
+The container receives read-only mounts and remains offline. Keep
+configuration files and tokenizers for tasks that read no weights on their
+eligible nodes.
 
 ### Direct sites
 
@@ -419,8 +444,15 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 
 ## Workflows and environment
 
-`collect.yml` checks out the commit, creates an empty PerfDB, runs
-`simopus collector --run` and uploads the PerfDB with its manifest. It
+`collect-dashboard.yml` offers the jobs in `.github/config/collector` as
+a choice under **Collect Dashboard**. Select a job or `all`. Each job calls
+`collect.yml` on a `collect` runner and requests the `cluster` site. Each
+successful job uploads its own artifact. A failed job leaves the rest running.
+
+`collect.yml` checks out the commit, runs `simopus collector --run` and
+uploads the PerfDB with its manifest. A standalone runner creates a fresh
+empty database. A daemon supplies its own seed and delivers the result into
+a fresh directory. It
 never invokes the client, so it also collects on a runner that no daemon
 serves, in an environment that holds the collector runtime. A run can
 hold one collection for each combination of inputs. Its `site`,

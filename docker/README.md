@@ -266,7 +266,8 @@ weights are `dspark_segments` of DeepSeek V4.1 Flash, `trace_decode` of Kimi-K3 
 `server_modules` of DeepSeek V4 Pro and of Qwen3.8-Flash-Next; `server_prompt` of
 DeepSeek V4.1 Flash reads the tokenizer of the same directory. The
 [collect job reference](../docs/user/reference/collect-jobs.md#entries) describes the
-`checkpoint` of an entry. SimOpus downloads no weights. The
+`checkpoint` of an entry. For a [download](../docs/user/reference/collect-jobs.md#checkpoint-resolution),
+the Hub client needs network access and a writable destination. The
 [collection guide](../docs/user/collector-guide.md) describes the workflow and what a
 run stores.
 

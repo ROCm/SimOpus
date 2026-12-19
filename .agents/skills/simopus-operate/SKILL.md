@@ -199,7 +199,7 @@ optional host plotting environment; it is not a new measurement. The
 Follow the [collection guide](../../../docs/user/collector-guide.md#first-collection)
 and run inside the collector container with the selected GPUs visible and an
 existing writable PerfDB mounted. The image page owns preparation for a new
-host directory. Collection never creates a database or downloads weights.
+host directory. Collection never creates a database. A dry run never downloads weights.
 
 ```bash
 simopus collector --list
@@ -221,7 +221,8 @@ the container supplies the visible GPUs and installed software versions. Declare
 an exact source build or operator library version on the executing host with
 `--framework-build` or `--operator-library`. Authored grids add
 no default points. Rank parallelism differs from independent collection workers.
-Weights required by a job must already be mounted at the path it names.
+Only tasks that read trained weights can fetch a missing checkpoint. Keep
+configuration and tokenizer inputs local. See [checkpoint resolution](../../../docs/user/reference/collect-jobs.md#checkpoint-resolution).
 
 To retain and repeat a complete plan in the matching collector environment:
 

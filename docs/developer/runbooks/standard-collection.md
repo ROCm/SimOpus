@@ -880,8 +880,9 @@ The `dspark_segments` Collection of DeepSeek V4.1 Flash, the `trace_decode`
 Collection of Kimi-K3 and the `server_modules` Collections of DeepSeek V4 Pro
 and Qwen3.8-Flash-Next load trained weights from the `checkpoint` of their model
 entry, the V4.1 Flash `server_prompt` Collection reads its tokenizer there, and
-a job that reaches one of them is refused without it. Give it on the command
-line and mount the directory at the same path. This command collects the job of
+a tokenizer-only job needs the directory locally. To reuse a local checkpoint,
+give it on the command line and mount the directory at the same path.
+This command collects the job of
 the [Kimi-K3 TP8 example](../../examples/collector/kimi-k3-tp8/README.md), whose
 directory is mounted at `/jobs`:
 
@@ -890,7 +891,8 @@ simopus collector --run --config /jobs/kimi-k3-tp8.yaml \
   --collect '{"model": {"checkpoint": "/models/Kimi-K3"}}'
 ```
 
-SimOpus downloads no weights. With SGLang's `dummy` load format
+The Collector can [fetch missing trained weights](../../user/reference/collect-jobs.md#checkpoint-resolution).
+With SGLang's `dummy` load format
 ([collect without weights](../../user/reference/collect-jobs.md#collect-without-weights))
 the jobs that load weights load random ones, and the directory needs its
 configuration and tokenizer only. The `server_modules`

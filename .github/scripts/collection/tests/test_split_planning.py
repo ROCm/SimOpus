@@ -381,6 +381,11 @@ def test_launch_parameters_stay_with_the_collection_that_reads_them(tmp_path):
         "02-1gpu-generic-gemm": (1, None, "", {}),
     }
     assert meta["parts"].keys() == expected.keys()
+    assert [spec.get("checkpoints", {}) for spec in meta["parts"].values()] == [
+        {kimi: False, qwen: True},
+        {FLASH: False},
+        {},
+    ]
     for key, spec in meta["parts"].items():
         launch = read(root / spec["input"])["launch"]
         named = [launch.pop(name) for name in ("timeout", "server_arguments")]
@@ -414,6 +419,8 @@ def test_part_without_gpus_seals_without_the_draft(tmp_path, monkeypatch):
     prepare(Path(source), root, config=config, split=True)
     meta = inspect_bundle(root)
     segments, prompts = meta["parts"]
+    assert meta["parts"][segments]["checkpoints"] == {FLASH: True}
+    assert meta["parts"][prompts]["checkpoints"] == {FLASH: False}
     assert [(p["gpus"], p["points"]) for p in meta["parts"].values()] == [
         (2, 1),
         (0, 2),

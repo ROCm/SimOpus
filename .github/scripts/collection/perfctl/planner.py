@@ -20,6 +20,19 @@ from simopus.cli.collector.jobs.workflow import plan_units
 from simopus.sdk import resolve_perfdb_dir, use_database
 
 
+def checkpoint_needs(plan, parts):
+    """Record only readers in this task, even if the launch names other targets."""
+    readers = {}
+    for work, (config, units) in zip(plan.works, parts, strict=True):
+        for unit in units:
+            files = unit.collection.task.checkpoints(config.options)
+            if work.model and "checkpoint" in files:
+                readers[work.model] = (
+                    readers.get(work.model, False) or files["checkpoint"][1]
+                )
+    return {"checkpoints": readers} if readers else {}
+
+
 def measurement_devices(plan, parts):
     # The host-only timer still needs a GPU-visible environment for CLI checks.
     if all(
@@ -479,6 +492,7 @@ def launch_parts(plan, routed, directory):
             "gpus": gpus,
             "points": sum(len(points) for *_, points in held),
             "seconds": round(seconds),
+            **checkpoint_needs(parsed, again),
         }
         parts[key] = (text, spec)
     require(
@@ -510,7 +524,11 @@ def inspect_input(kind, platform, argument):
                 if not split:
                     raise
                 gpus, whole = None, reason(error)
-            result = {"gpus": gpus, "launch": plan.launch}
+            result = {
+                "gpus": gpus,
+                "launch": plan.launch,
+                **checkpoint_needs(plan, routed),
+            }
         except Exception as error:
             # A value of the wrong type and upstream's own refusals, such as an
             # unsupported quantization, are verdicts on the input as well.

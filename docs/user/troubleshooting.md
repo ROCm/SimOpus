@@ -258,7 +258,9 @@ shows. The messages `checkpoint has no readable config.json` and `must name
 the model directory` mean that the path is not the directory that holds
 `config.json` in the container. A job that gives the target SGLang's
 [dummy load format](reference/collect-jobs.md#collect-without-weights) still
-names the directory, for its configuration. SimOpus downloads no weights.
+needs local configuration files. For a missing trained checkpoint, check the
+[download rules](reference/collect-jobs.md#checkpoint-resolution), the Hub
+client's access and available disk space. A dry run never fetches files.
 
 ### A run failed with a `ReductionError`
 

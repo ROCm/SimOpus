@@ -27,6 +27,10 @@ from simopus.cli.collector.assessment import (
     print_assessment,
     report_before_collection,
 )
+from simopus.cli.collector.jobs.checkpoints import (
+    checkpoint_readers,
+    resolve_checkpoints,
+)
 from simopus.cli.collector.jobs.config import (
     Command,
     Job,
@@ -159,9 +163,9 @@ def job_requirements(path: Path, platform: Platform) -> JobRequirements:
     plan = complete_plan(job, platform, base=path.parent)
     devices, checkpoint = job.parallel_workers, False
     for config, units in plan_units(plan, resolve_perfdb_dir()):
+        checkpoint |= bool(checkpoint_readers(config, units))
         for unit in units:
             task = unit.collection.task
-            checkpoint |= getattr(task, "checkpoint", None) is not None
             devices = max(
                 devices, *(task.devices(point, config.options) for point in unit.points)
             )
@@ -202,34 +206,6 @@ def _check_launch(
                 f"{parameter}: no Collection the job reaches reads "
                 f"{sorted(set(value) - keys)}"
             )
-
-
-def _check_checkpoints(
-    plan: CompletePlan, parts: list[tuple[CollectConfig, list[WorkUnit]]]
-) -> None:
-    """Refuse a part whose Collections read a checkpoint without a checkpoint directory.
-
-    Raises:
-        JobError: naming the model, the Collections that read its checkpoint and how to
-            give the directory.
-    """
-    for work, (config, units) in zip(plan.works, parts):
-        reading = sorted(
-            unit.label
-            for unit in units
-            if getattr(unit.collection.task, "checkpoint", None) is not None
-        )
-        if not reading:
-            continue
-        given = config.options.get("checkpoint")
-        if given is None:
-            raise JobError(
-                f"{work.model}: {', '.join(reading)} read the checkpoint of the model; "
-                "give its directory as the checkpoint of the model's entry, for example "
-                '--collect \'{"<entry>": {"checkpoint": "/models/<dir>"}}\''
-            )
-        if not Path(str(given)).is_dir():
-            raise JobError(f"{work.model}: the checkpoint {given} is not a directory")
 
 
 def _write(document: dict[str, Any], path: Path, job: Path | None) -> None:
@@ -354,12 +330,15 @@ def run(argv: list[str]) -> int:
                 return EXIT_STATUS["incomplete"]
             with use_database(require_perfdb(perfdb_dir)):
                 plan = complete_plan(job, platform, base=base, source=source)
-            if command.write_plan is not None:
-                _write(plan.to_dict(), command.write_plan, command.config)
         with use_database(require_perfdb(perfdb_dir)):
             parts = plan_units(plan, perfdb_dir, command)
             _check_launch(plan, parts)
-            _check_checkpoints(plan, parts)
+            resolved = resolve_checkpoints(plan, parts, dry_run=command.dry_run)
+            if resolved is not plan:
+                plan = resolved
+                parts = plan_units(plan, perfdb_dir, command)
+            if command.write_plan is not None:
+                _write(plan.to_dict(), command.write_plan, command.config)
             configs = [config for config, _units in parts]
             if command.dry_run:
                 return max(
