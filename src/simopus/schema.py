@@ -4,13 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, get_args
 
 UMD_MODEL_SCHEMA_VERSION = 2
 UMD_EXPRESSION_SCHEMA_VERSION = 1
 UMD_COMPOSITION_SCHEMA_VERSION = 1
 RUNTIME_SCHEMA_VERSION = 1
 COLLECT_PLAN_SCHEMA_VERSION = 2
+
+ExecMode = Literal["eager", "cuda_graph"]
+KvCacheDtype = Literal["bfloat16", "fp8"]
+TargetAttentionVariant = Literal["candidate_filtered", "candidate_unfiltered"]
+COLLECTION_GRID_CHOICES: Mapping[str, tuple[str, ...]] = {
+    "exec_mode": get_args(ExecMode),
+    "kv_cache_dtype": get_args(KvCacheDtype),
+    "target_attention_variant": get_args(TargetAttentionVariant),
+}
 COLLECTION_GRID_AXES = frozenset(
     {
         "B",
@@ -21,12 +30,10 @@ COLLECTION_GRID_AXES = frozenset(
         "tp",
         "attention_dp_size",
         "ep",
-        "exec_mode",
-        "kv_cache_dtype",
+        *COLLECTION_GRID_CHOICES,
     }
 )
-COLLECTION_EXEC_MODES = frozenset({"eager", "cuda_graph"})
-COLLECTION_KV_CACHE_DTYPES = frozenset({"bfloat16", "fp8"})
+
 ERROR_SCHEMA_VERSION = 1
 TRACE_SCHEMA_VERSION = 4
 PREDICTION_RESULT_SCHEMA_VERSION = 2

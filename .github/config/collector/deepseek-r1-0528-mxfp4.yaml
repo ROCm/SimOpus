@@ -1,0 +1,53 @@
+schema_version: 3
+description: >-
+  Dashboard r1-mxfp4-short-simopus and r1-mxfp4-8k-simopus. One TP8/EP1
+  server. The 8192/1024 curve starts at batch 4. The Estimator extrapolates
+  prefill at 64 x 2048 and at 16, 32 and 64 x 8192 above the 65536-token limit.
+parallel_workers: 8
+collect:
+  prefill_short:
+    model: amd/DeepSeek-R1-0528-MXFP4
+    grid:
+      batch_size: [1, 4, 8, 16, 32]
+      prefill_extend_len: [512, 1024, 2048]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_batch_64:
+    model: amd/DeepSeek-R1-0528-MXFP4
+    grid:
+      batch_size: [64]
+      prefill_extend_len: [512, 1024]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_8192:
+    model: amd/DeepSeek-R1-0528-MXFP4
+    grid:
+      batch_size: [4, 8]
+      prefill_extend_len: [8192]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  decode_short:
+    model: amd/DeepSeek-R1-0528-MXFP4
+    grid:
+      batch_size: [1, 4, 8, 16, 32, 64]
+      # Prefill emits the first token. Decode runs from ISL through ISL + OSL - 2.
+      decode_prefix_len: [512, 1022, 1024, 1534, 2046, 2048, 3070]
+      tp_size: [8]
+      moe_ep_size: [1]
+      decode_exec_mode: [cuda_graph]
+      kv_cache_dtype: [fp8]
+  decode_8192:
+    model: amd/DeepSeek-R1-0528-MXFP4
+    grid:
+      batch_size: [4, 8, 16, 32, 64]
+      decode_prefix_len: [8192, 9214]
+      tp_size: [8]
+      moe_ep_size: [1]
+      decode_exec_mode: [cuda_graph]
+      kv_cache_dtype: [fp8]

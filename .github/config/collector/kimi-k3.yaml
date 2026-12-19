@@ -1,0 +1,55 @@
+schema_version: 3
+description: >-
+  Dashboard Kimi-K3 short and 8K/1K curves. One TP8/EP1 server with
+  a 16384-token prefill chunk. The 8192-token input fits two requests
+  per full chunk. trace_decode uses the trained checkpoint.
+parallel_workers: 8
+collect:
+  prefill_512:
+    model: moonshotai/Kimi-K3
+    grid:
+      batch_size: [1, 2, 4, 8, 16, 32]
+      prefill_extend_len: [512]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_1024:
+    model: moonshotai/Kimi-K3
+    grid:
+      batch_size: [1, 2, 4, 8, 16]
+      prefill_extend_len: [1024]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_2048:
+    model: moonshotai/Kimi-K3
+    grid:
+      batch_size: [1, 2, 4, 8]
+      prefill_extend_len: [2048]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_8192:
+    model: moonshotai/Kimi-K3
+    grid:
+      batch_size: [1, 2]
+      prefill_extend_len: [8192]
+      tp_size: [8]
+      moe_ep_size: [1]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  decode:
+    model: moonshotai/Kimi-K3
+    # Mount the snapshot directory containing config.json and the trained weights.
+    checkpoint: /models/Kimi-K3
+    grid:
+      batch_size: [1, 2, 4, 8, 16, 32, 64]
+      # Prefill emits the first token. Decode runs from ISL through ISL + OSL - 2.
+      decode_prefix_len: [512, 1022, 1024, 1534, 2046, 2048, 3070, 8192, 9214]
+      tp_size: [8]
+      moe_ep_size: [1]
+      decode_exec_mode: [cuda_graph]
+      kv_cache_dtype: [fp8]

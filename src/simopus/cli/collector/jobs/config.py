@@ -52,8 +52,10 @@ from pydantic_settings import (
     SettingsError,
 )
 
+from simopus.schema import ExecMode, KvCacheDtype, TargetAttentionVariant
 from simopus.sdk import declared_software_versions
 from simopus.utils.config_io import load_config_mapping, unique_pairs
+from simopus.utils.validation import require_unique
 
 JOB_SCHEMA_VERSION = 3
 # The largest job or plan file that is read.
@@ -86,10 +88,6 @@ def _credential_keys(value: Any, path: str) -> list[str]:
     return []
 
 
-ExecMode = Literal["eager", "cuda_graph"]
-KvCacheDtype = Literal["bfloat16", "fp8"]
-
-
 class ModelGrid(BaseModel):
     """The axes of a model entry. Every axis is a list; the entry is their product."""
 
@@ -113,6 +111,12 @@ class ModelGrid(BaseModel):
         min_length=1,
         description="Tokens of a request in the KV cache before a decode forward; "
         "given: decode is collected",
+    )
+    target_attention_variant: list[TargetAttentionVariant] | None = Field(
+        None,
+        min_length=1,
+        description="DSpark target graphs to collect at each decode prefix. "
+        "By default the model derives one graph from the prefix.",
     )
     tp_size: list[PositiveInt] = Field(
         [1],
@@ -147,6 +151,10 @@ class ModelGrid(BaseModel):
 
     @model_validator(mode="after")
     def _names_a_phase(self) -> ModelGrid:
+        if self.target_attention_variant is not None:
+            if self.decode_prefix_len is None:
+                raise ValueError("target_attention_variant requires decode_prefix_len")
+            require_unique(self.target_attention_variant, "target_attention_variant")
         if self.prefill_extend_len is None and self.decode_prefix_len is None:
             raise ValueError(
                 "name prefill_extend_len to collect prefill, decode_prefix_len to "
