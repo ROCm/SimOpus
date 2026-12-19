@@ -886,14 +886,19 @@ def _execute(
                     measurement["placement"] = host_placement(site, meta["image"])
                 cmd, env = command(root, work, measurement, args)
                 try:
-                    prepare_weights(meta, spec, site.get("model_downloads"))
+                    prepared = prepare_weights(meta, spec, site.get("model_downloads"))
+                    if prepared:
+                        measurement["mounts"] = prepared
+                        cmd, env = command(root, work, measurement, args)
                 finally:
                     if site.get("backend") == "slurm":
                         report_cache(site, os.getenv("SLURMD_NODENAME"))
             except ValueError as error:
                 return fail(str(error), retryable=False)
             try:
-                verified = verify_models(meta, mounts, cache=cache, proof=proof)
+                verified = verify_models(
+                    meta, measurement["mounts"], cache=cache, proof=proof
+                )
             except (OSError, ValueError):
                 fail(
                     "model replica unavailable or changed before execution",

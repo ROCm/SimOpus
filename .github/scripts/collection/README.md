@@ -180,7 +180,7 @@ to `site.json`.
 | `direct_inputs` | False | Allow submitted configs and plans |
 | `model_mounts` | Empty | Model directory of a bundle, or a directory above it, to the local directory mounted read-only there. Absolute paths, none inside another |
 | `model_nodes` | Empty | Initial Slurm cache hints from model ID to a node in `nodes`. A worker observation for the same Hub revision supersedes the hint |
-| `model_downloads` | Disabled | An absolute `python` executable and a `snapshots` mapping from approved model IDs to full Hub commit IDs |
+| `model_downloads` | Disabled | An absolute `python` executable, a `snapshots` mapping from approved model IDs to full Hub commit IDs and an optional `private_cache` for nodes with read-only caches |
 | `scratch_lifetime` | Persistent | Use `allocation` when scratch disappears at job end. Missing staged data then requires attention |
 | `python_overlay` | None | Canonical directory mounted read-only at `/perfctl/python` and added to Python's search path |
 | `engine_env` | Empty | Allowed measurement engine overrides listed below |
@@ -216,6 +216,14 @@ the builder recorded still requires an identical preinstalled replica.
 The container receives read-only mounts and remains offline. Keep
 configuration files and tokenizers for tasks that read no weights on their
 eligible nodes.
+
+For nodes with a read-only Hub cache, set `private_cache` to an absolute
+node-local directory under an existing private parent. The worker checks the
+shared snapshot first. Only a missing trained checkpoint needs the private
+directory, which the worker creates with mode 0700. Concurrent shards share
+one download per repository. The worker mounts that repository read-only at
+its original container path, including the blobs that snapshot links name.
+Both caches contribute to the scheduler's hints.
 
 ### Direct sites
 
