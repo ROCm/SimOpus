@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - .github/scripts/collection/**
-      - .github/config/collector/**
       - .github/workflows/collect.yml
       - .github/workflows/collect-*.yml
       - .github/workflows/collection-tests.yml

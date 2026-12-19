@@ -64,19 +64,21 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
 
 
 JOBS = Path(__file__).parents[1] / "jobs"
-FLASH = JOBS / "deepseek-v41-flash.yaml"
+FLASH = JOBS / "deepseek-v4.1-flash-tp2.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 
 
-def test_job_of_the_repository_is_one_task_that_names_a_snapshot_elsewhere(tmp_path):
-    """The job says what to collect. Its 15 run points at TP2 are no work to divide."""
+def test_flash_tp2_tasks_use_the_snapshot_on_the_site(tmp_path):
+    """Each part of the Dashboard grid uses the same node-local snapshot."""
     root = tmp_path / "bundle"
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=FLASH, image=image, split=True)
     meta = inspect_bundle(root)
-    assert built["parts"] == ["deepseek-v41-flash"]
-    (spec,) = meta["parts"].values()
-    assert (spec["gpus"], spec["kind"], spec["input"]) == (2, "config", "job.yaml")
+    assert len(built["parts"]) == 4
+    assert sum(spec["points"] for spec in meta["parts"].values()) == 671
+    assert {(spec["gpus"], spec["kind"]) for spec in meta["parts"].values()} == {
+        (2, "plan")
+    }
     # No build host holds the snapshot: the sites show it to their collectors.
     (path,) = meta["model_paths"].values()
     assert path.startswith("/models/hub/models--") and not Path(path).exists()
@@ -90,11 +92,11 @@ def test_job_of_the_repository_is_one_task_that_names_a_snapshot_elsewhere(tmp_p
         gpu_count=8,
         model_mounts={"/models/hub": "/node-local/cache"},
     )
-    Site(settings).check_placement(meta, "deepseek-v41-flash")
+    site = Site(settings)
+    for part in built["parts"]:
+        site.check_placement(meta, part)
     with pytest.raises(ValueError, match="unapproved site model mount"):
-        Site(settings | {"model_mounts": {}}).check_placement(
-            meta, "deepseek-v41-flash"
-        )
+        Site(settings | {"model_mounts": {}}).check_placement(meta, built["parts"][0])
 
 
 def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(

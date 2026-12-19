@@ -3,11 +3,23 @@
 import sys
 from pathlib import Path
 
+import yaml
 from perfctl.common import digest, has_receipt, name, publish, read, require
 from perfctl.merge_release import merge
 from perfctl.worker import database
 from simopus_collection_daemon.client import input_name, origin
 from simopus_collection_daemon.state import matches
+
+
+def dashboard_configs():
+    """Only the jobs required by the Dashboard merge contribute a PerfDB."""
+    collection = Path(__file__).resolve().parent
+    workflow = collection.parents[1] / "workflows/collect-dashboard.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    return [
+        collection / "jobs" / f"{name(jobs[key]['name'])}.yaml"
+        for key in jobs["merge"]["needs"]
+    ]
 
 
 def runs(path, revision):
@@ -47,7 +59,7 @@ def sources(folder, manifest):
 
 
 def merge_dashboard(work, configs, current):
-    expected = {input_name(path, "config"): path for path in configs.glob("*.yaml")}
+    expected = {input_name(path, "config"): path for path in configs}
     require(len(expected) == 8, "expected eight distinct Dashboard configurations")
     inputs = []
     paths = []
@@ -109,4 +121,4 @@ def merge_dashboard(work, configs, current):
 
 
 if __name__ == "__main__":
-    merge_dashboard(Path(sys.argv[1]), Path(".github/config/collector"), origin())
+    merge_dashboard(Path(sys.argv[1]), dashboard_configs(), origin())

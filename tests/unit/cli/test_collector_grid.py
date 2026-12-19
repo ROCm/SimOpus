@@ -13,6 +13,7 @@ from simopus.sdk.estimator.models.umd.scan_grids import get_worker_scan_points
 from simopus.sdk.perfdb import engine, op_registry
 from simopus.sdk.perfdb.schema import ddl
 
+JOBS = Path(__file__).resolve().parents[3] / ".github/scripts/collection/jobs"
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 VARIANTS = ["candidate_unfiltered", "candidate_filtered"]
 
@@ -76,10 +77,9 @@ collect:
 def test_dashboard_keeps_decode_and_omits_only_interpolation_checks(
     registry, tp, total
 ):
-    jobs = Path(__file__).resolve().parents[3] / ".github/config/collector"
-    path = jobs / f"deepseek-v4.1-flash-tp{tp}.yaml"
+    path = JOBS / f"deepseek-v4.1-flash-tp{tp}.yaml"
     command, _ = parse_command(["--config", str(path)])
-    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=jobs)
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=JOBS)
     [(_, [unit])] = plan_units(plan, registry, command)
     inputs = [point.inputs for point in unit.points]
     assert len(inputs) == total
@@ -246,9 +246,8 @@ def test_unreachable_unfiltered_graph_is_refused_before_collection(registry):
 def test_dashboard_routes_only_the_required_checkpoints(registry, job, weights):
     from simopus.cli.collector.jobs.checkpoints import checkpoint_readers
 
-    jobs = Path(__file__).resolve().parents[3] / ".github/config/collector"
-    command, _ = parse_command(["--config", str(jobs / f"{job}.yaml")])
-    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=jobs)
+    command, _ = parse_command(["--config", str(JOBS / f"{job}.yaml")])
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=JOBS)
     parts = plan_units(plan, registry, command)
     readers = [v for part in parts for v in checkpoint_readers(*part).values()]
     assert (any(readers) if readers else None) is weights

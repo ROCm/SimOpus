@@ -8,7 +8,7 @@ their collections cover and what a prediction from a PerfDB collected on a host 
 
 In GitHub Actions, run [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
 to start the five model workflows and the three Flash workflows in parallel.
-For one [Dashboard job](../../../.github/config/collector/), start its model
+For one [Dashboard job](../../../.github/scripts/collection/jobs/), start its model
 workflow directly, for example [Collect DeepSeek-R1-0528-MXFP4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
 Each publishes its own PerfDB
 and manifest identifying the revision and input file used to build its plan.

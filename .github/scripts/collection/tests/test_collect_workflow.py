@@ -18,7 +18,7 @@ WORKFLOW = Path(".github/workflows/collect.yml")
 SITES = WORKFLOW.with_name("collect-sites.yml")
 CANCEL = WORKFLOW.with_name("collect-cancel.yml")
 DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
-# The workflows that collect a job file, and the file of each.
+# Standalone workflows outside Collect Dashboard and their job files.
 JOBS = Path(".github/scripts/collection/jobs")
 CALLERS = {
     WORKFLOW.with_name("collect-gemm.yml"): JOBS / "gemm.yaml",
@@ -653,7 +653,6 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
         ".github/scripts/collection/**",
         str(WORKFLOW),
         ".github/workflows/collect-*.yml",
-        ".github/config/collector/**",
         str(workflow),
     } <= set(config["on"]["pull_request"]["paths"])
     assert config["permissions"] == {"contents": "read"}
@@ -680,17 +679,15 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     def load(path):
         return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
 
-    files = sorted(Path(".github/config/collector").glob("*.yaml"))
     workflow = load(DASHBOARD)
     assert workflow["on"] == {"workflow_call": "", "workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     merge = jobs.pop("merge")
-    assert len(jobs) == len(files) == 8
+    assert len(jobs) == len({job["name"] for job in jobs.values()}) == 8
     assert sorted(merge["needs"]) == sorted(jobs)
     assert merge["runs-on"] == "collect"
     assert "if" not in merge and "continue-on-error" not in merge
-    assert sorted(j["name"] for j in jobs.values()) == sorted(p.stem for p in files)
     assert not list(DASHBOARD.parent.glob(f"{DASHBOARD.stem}-*.yml"))
     output = "${{ jobs.collect.outputs.artifact_id }}"
     shared = load(WORKFLOW)
@@ -699,6 +696,8 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
         "${{ steps.upload.outputs.artifact-id }}"
     )
     for job in jobs.values():
+        config = JOBS / f"{job['name']}.yaml"
+        assert config.is_file() and config not in CALLERS.values()
         path = DASHBOARD.with_name(f"collect-{job['name']}.yml")
         assert job == {"name": job["name"], "uses": f"./{path}"}
         child = load(path)
@@ -711,7 +710,7 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
             "collect": {
                 "uses": f"./{WORKFLOW}",
                 "with": {
-                    "config": f".github/config/collector/{job['name']}.yaml",
+                    "config": str(config),
                     "site": "cluster",
                 },
             }

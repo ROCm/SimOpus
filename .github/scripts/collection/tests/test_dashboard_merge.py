@@ -14,9 +14,9 @@ from perfctl.worker import database
 from simopus_collection_daemon.client import input_name
 
 pytest.importorskip("simopus.sdk")
-from merge_dashboard import merge_dashboard  # noqa: E402
+from merge_dashboard import dashboard_configs, merge_dashboard  # noqa: E402
 
-CONFIGS = Path(".github/config/collector")
+CONFIGS = dashboard_configs()
 CURRENT = dict(repository="owner/repo", sha="a" * 40, run_id="123", run_attempt="2")
 
 
@@ -62,7 +62,7 @@ def dashboard(tmp_path, monkeypatch):
         check=True,
     )
     monkeypatch.setenv("SIMOPUS_PERFDB_DIR", str(seed.parent))
-    for index, config in enumerate(sorted(CONFIGS.glob("*.yaml"))):
+    for index, config in enumerate(sorted(CONFIGS)):
         artifact = tmp_path / f"inputs/result-{index}"
         artifact.mkdir(parents=True)
         files = ["perfdb.sqlite"] if index < 7 else ["tasks/a.sqlite", "tasks/b.sqlite"]
@@ -99,6 +99,7 @@ def test_dashboard_preserves_each_input_and_maps_every_run(dashboard):
     assert receipt["database"] == dict(file=output.name, **identity(output))
     assert receipt["origin"] == CURRENT
     assert len(receipt["inputs"]) == 8
+    assert "gemm.yaml" not in {item["config"] for item in receipt["inputs"]}
     assert [
         entry["runs"] for item in receipt["inputs"] for entry in item["databases"]
     ] == [{"1": i} for i in range(1, 10)]
@@ -127,6 +128,7 @@ def test_dashboard_preserves_each_input_and_maps_every_run(dashboard):
     [
         ("missing", "missing Dashboard"),
         ("repeat", "repeated configuration"),
+        ("gemm", "unexpected, changed or repeated configuration"),
         ("config", "changed or repeated"),
         ("run", "foreign workflow"),
         ("revision", "foreign workflow"),
@@ -146,6 +148,11 @@ def test_dashboard_does_not_publish_a_misidentified_or_incomplete_set(
         folder.rename(dashboard / "removed")
     elif change == "repeat":
         obj["input"] = read(folder.parent / "result-0/manifest.json")["input"]
+    elif change == "gemm":
+        gemm = CONFIGS[0].with_name("gemm.yaml")
+        obj["input"] = dict(
+            kind="config", name=input_name(gemm, "config"), **identity(gemm)
+        )
     elif change == "config":
         obj["input"]["digest"] = "0" * 64
     elif change == "run":

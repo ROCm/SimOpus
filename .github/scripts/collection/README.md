@@ -560,10 +560,11 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 ## Workflows and environment
 
 Each model workflow `collect-<job>.yml` runs the matching
-`.github/config/collector/<job>.yaml`. Start it directly or run **Collect Dashboard**
-(`collect-dashboard.yml`) to call all eight in parallel. Each calls
-`collect.yml` on a `collect` runner, requests the `cluster` site and returns
-the ID of its own artifact. A failed job leaves the others running.
+`.github/scripts/collection/jobs/<job>.yaml`. Start it directly or run
+**Collect Dashboard** (`collect-dashboard.yml`) to call all eight in parallel.
+Each model workflow calls `collect.yml` on a `collect` runner, requests the
+`cluster` site and returns the ID of its own artifact. A failed job leaves
+the others running.
 
 After all eight jobs succeed, the parent downloads those exact artifacts
 into separate directories on a `collect` runner. It checks their workflow
@@ -572,6 +573,8 @@ listed PerfDB, including any separate task files. The parent uploads
 `perfdb-dashboard-<run_id>-<run_attempt>` with `perfdb.sqlite` and a
 `manifest.json` that maps each input file's run IDs to the merged run IDs.
 The eight original artifacts remain available even if the merge fails.
+The merge takes its job list from `merge.needs` in `collect-dashboard.yml`,
+so independent jobs such as GEMM can share the same configuration directory.
 
 The Flash `server_prompt` job reads just `config.json`, `tokenizer.json`
 and `tokenizer_config.json` at `/models/DeepSeek-V4.1-Flash`. Mount those
