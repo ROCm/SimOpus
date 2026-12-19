@@ -1,4 +1,4 @@
-name: Collect Dashboard · GLM-5.2-MXFP4
+name: Collect DeepSeek-R1-0528-MXFP4
 on:
   workflow_dispatch:
   workflow_call:
@@ -14,5 +14,5 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/config/collector/glm-5.2-mxfp4.yaml
+      config: .github/config/collector/deepseek-r1-0528-mxfp4.yaml
       site: cluster

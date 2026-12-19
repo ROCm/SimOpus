@@ -652,11 +652,8 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     assert {
         ".github/scripts/collection/**",
         str(WORKFLOW),
-        ".github/workflows/collect-dashboard*.yml",
+        ".github/workflows/collect-*.yml",
         ".github/config/collector/**",
-        str(SITES),
-        str(CANCEL),
-        *map(str, CALLERS),
         str(workflow),
     } <= set(config["on"]["pull_request"]["paths"])
     assert config["permissions"] == {"contents": "read"}
@@ -694,9 +691,7 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     assert merge["runs-on"] == "collect"
     assert "if" not in merge and "continue-on-error" not in merge
     assert sorted(j["name"] for j in jobs.values()) == sorted(p.stem for p in files)
-    assert sorted(DASHBOARD.parent.glob("collect-dashboard-*.yml")) == [
-        DASHBOARD.with_name(f"collect-dashboard-{p.stem}.yml") for p in files
-    ]
+    assert not list(DASHBOARD.parent.glob(f"{DASHBOARD.stem}-*.yml"))
     output = "${{ jobs.collect.outputs.artifact_id }}"
     shared = load(WORKFLOW)
     assert shared["on"]["workflow_call"]["outputs"]["artifact_id"]["value"] == output
@@ -704,9 +699,10 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
         "${{ steps.upload.outputs.artifact-id }}"
     )
     for job in jobs.values():
-        path = DASHBOARD.with_name(f"collect-dashboard-{job['name']}.yml")
+        path = DASHBOARD.with_name(f"collect-{job['name']}.yml")
         assert job == {"name": job["name"], "uses": f"./{path}"}
         child = load(path)
+        assert child["name"].lower().replace(" ", "-") == path.stem
         assert child["permissions"] == workflow["permissions"]
         assert child["on"]["workflow_dispatch"] == ""
         call = child["on"]["workflow_call"]

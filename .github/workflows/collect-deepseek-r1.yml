@@ -1,4 +1,4 @@
-name: Collect Dashboard · DeepSeek-V4.1-Flash TP2
+name: Collect DeepSeek-R1
 on:
   workflow_dispatch:
   workflow_call:
@@ -14,5 +14,5 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/config/collector/deepseek-v4.1-flash-tp2.yaml
+      config: .github/config/collector/deepseek-r1.yaml
       site: cluster

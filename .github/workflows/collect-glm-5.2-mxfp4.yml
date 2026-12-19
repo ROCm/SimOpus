@@ -1,4 +1,4 @@
-name: Collect Dashboard · DeepSeek-V4.1-Flash server prompt
+name: Collect GLM-5.2-MXFP4
 on:
   workflow_dispatch:
   workflow_call:
@@ -14,5 +14,5 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/config/collector/deepseek-v4.1-flash-server-prompt.yaml
+      config: .github/config/collector/glm-5.2-mxfp4.yaml
       site: cluster

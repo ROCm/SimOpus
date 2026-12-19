@@ -9,28 +9,28 @@ permissions:
 jobs:
   r1:
     name: deepseek-r1
-    uses: ./.github/workflows/collect-dashboard-deepseek-r1.yml
+    uses: ./.github/workflows/collect-deepseek-r1.yml
   r1_mxfp4:
     name: deepseek-r1-0528-mxfp4
-    uses: ./.github/workflows/collect-dashboard-deepseek-r1-0528-mxfp4.yml
+    uses: ./.github/workflows/collect-deepseek-r1-0528-mxfp4.yml
   glm:
     name: glm-5.2-mxfp4
-    uses: ./.github/workflows/collect-dashboard-glm-5.2-mxfp4.yml
+    uses: ./.github/workflows/collect-glm-5.2-mxfp4.yml
   qwen:
     name: qwen3.5-397b-a17b
-    uses: ./.github/workflows/collect-dashboard-qwen3.5-397b-a17b.yml
+    uses: ./.github/workflows/collect-qwen3.5-397b-a17b.yml
   kimi:
     name: kimi-k3
-    uses: ./.github/workflows/collect-dashboard-kimi-k3.yml
+    uses: ./.github/workflows/collect-kimi-k3.yml
   flash_tp2:
     name: deepseek-v4.1-flash-tp2
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp2.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-tp2.yml
   flash_tp4:
     name: deepseek-v4.1-flash-tp4
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp4.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-tp4.yml
   flash_prompt:
     name: deepseek-v4.1-flash-server-prompt
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-server-prompt.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-server-prompt.yml
 
   merge:
     name: Merge Dashboard PerfDB

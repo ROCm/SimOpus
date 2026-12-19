@@ -1,4 +1,4 @@
-name: Collect Dashboard · DeepSeek-V4.1-Flash TP4
+name: Collect DeepSeek-V4.1-Flash TP4
 on:
   workflow_dispatch:
   workflow_call:

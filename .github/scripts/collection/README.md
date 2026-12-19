@@ -559,8 +559,8 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 
 ## Workflows and environment
 
-Each `collect-dashboard-<job>.yml` workflow runs one file from
-`.github/config/collector`. Start it directly or run **Collect Dashboard**
+Each model workflow `collect-<job>.yml` runs the matching
+`.github/config/collector/<job>.yaml`. Start it directly or run **Collect Dashboard**
 (`collect-dashboard.yml`) to call all eight in parallel. Each calls
 `collect.yml` on a `collect` runner, requests the `cluster` site and returns
 the ID of its own artifact. A failed job leaves the others running.

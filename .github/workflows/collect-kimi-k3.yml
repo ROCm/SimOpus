@@ -1,4 +1,4 @@
-name: Collect Dashboard · Kimi-K3
+name: Collect Kimi-K3
 on:
   workflow_dispatch:
   workflow_call:
