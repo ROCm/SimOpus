@@ -498,6 +498,14 @@ a choice under **Collect Dashboard**. Select a job or `all`. Each job calls
 `collect.yml` on a `collect` runner and requests the `cluster` site. Each
 successful job uploads its own artifact. A failed job leaves the rest running.
 
+The Flash `server_prompt` job reads just `config.json`, `tokenizer.json`
+and `tokenizer_config.json` at `/models/DeepSeek-V4.1-Flash`. Mount those
+files from the Flash revision used by the TP2 and TP4 jobs on shared storage
+so any node can time prompts without a weight download. Make the same
+directory available to the builder to record and verify its content digest.
+Keep the trained Flash and Kimi snapshots under the node-local `/models/hub`
+mount and approve their revisions in `model_downloads`.
+
 `collect.yml` checks out the commit, runs `simopus collector --run` and
 uploads the PerfDB with its manifest. A standalone runner creates a fresh
 empty database. A daemon supplies its own seed and delivers the result into
