@@ -185,6 +185,14 @@ to `site.json`.
 | `engine_env` | Empty | Allowed measurement engine overrides listed below |
 | `group_add` | Empty | Additional measurement groups. Podman's `keep-groups` must stand alone |
 
+For a read-only SGLang ROCm image with prebuilt AITER extensions under
+`/sgl-workspace/aiter/aiter/jit`, set `AITER_JIT_DIR` in `engine_env` to
+`/tmp/pc/c/aiter`. AITER then builds and loads missing extensions in that
+container's private temporary directory. The launcher also puts the
+image's prebuilt modules on the measurement process's Python search path.
+Without an explicit directory, a non-root process can build an extension
+under its home directory and then look for it only in the installation.
+
 For automatic downloads install a reviewed SimOpus release and
 `huggingface_hub` in the site interpreter. Keep its packages and the account's
 saved Hugging Face token outside all mounts. For example, a site can set
@@ -506,6 +514,7 @@ workflows, and restrict access to all of them.
 | `SLURM_JOB_GPUS`, `SLURM_STEP_GPUS` | Unset | Physical job and step GPU ordinals from Slurm |
 | `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` | Unset | Runtime visibility masks checked against the allocation |
 | `SGLANG_SET_CPU_AFFINITY` | No override | Engine override allowing `0` |
+| `AITER_JIT_DIR` | No override | Site override allowing `/tmp/pc/c/aiter` for a read-only SGLang image |
 | `GLOO_SOCKET_IFNAME`, `NCCL_SOCKET_IFNAME` | No override | Engine interface overrides allowing `lo` |
 | `MAX_JOBS` | No override | Engine build concurrency override from 1 to 32 |
 | `GITHUB_ACTIONS` | Unset | The value `true` selects workflow output and origin reporting |
