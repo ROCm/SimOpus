@@ -222,7 +222,9 @@ node-local directory under an existing private parent. The worker checks the
 shared snapshot first. Only a missing trained checkpoint needs the private
 directory, which the worker creates with mode 0700. Concurrent shards share
 one download per repository. The worker mounts that repository read-only at
-its original container path, including the blobs that snapshot links name.
+its original container path. When the Hub stores blobs across repositories,
+the worker also mounts the cache's sibling `blobs` directory read-only so
+that both steps of each relative link resolve inside the container.
 Both caches contribute to the scheduler's hints.
 
 ### Direct sites

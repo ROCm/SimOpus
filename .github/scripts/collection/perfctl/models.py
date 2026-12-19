@@ -498,6 +498,7 @@ def writable_cache(cache, relative):
     repo = cache / relative.parts[0]
     directories = (
         cache,
+        cache / "blobs",
         cache / ".locks",
         cache / ".locks" / repo.name,
         repo,
@@ -519,7 +520,9 @@ def repository_mounts(meta, replacements):
             if not Path(path).is_relative_to(root):
                 continue
             parts = Path(path).relative_to(root).parts
-            require(parts, "cannot remap a model at the cache root")
+            require(
+                parts and parts[0] != "blobs", "cannot remap a model at the cache root"
+            )
             inside = root / parts[0]
             local = primary / parts[0]
             if inside in replacements:
@@ -527,6 +530,12 @@ def repository_mounts(meta, replacements):
                     role not in meta.get("models", {}), "cannot remap a verified model"
                 )
                 local = replacements[inside]
+                # Hub clients may share content across repositories. A link
+                # in <repo>/blobs then points to ../../blobs/<prefix>/<id>.
+                blobs = local.parent / "blobs"
+                if blobs.is_dir():
+                    require(blobs.resolve() == blobs, "unsafe shared Hub blobs")
+                    mounts[str(root / "blobs")] = str(blobs)
             require(
                 local.resolve() == local.parent.resolve() / local.name,
                 "repository links outside its cache location",
@@ -576,7 +585,8 @@ def prepare_weights(meta, spec, policy):
             require(
                 private.resolve() == private
                 and info.st_uid == os.getuid()
-                and not info.st_mode & 0o077,
+                and not info.st_mode & 0o077
+                and not (private / "blobs").is_symlink(),
                 "unsafe private model cache",
             )
             # Concurrent shards share the download. Recheck after taking the lock.

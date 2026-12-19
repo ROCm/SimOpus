@@ -481,6 +481,10 @@ def command(root, work, meta, args):
             inside, local = found
             require(not Path(inside).is_relative_to("/perfctl"), "reserved model path")
             shown[inside] = local
+            if Path(inside).name.startswith("models--"):
+                blobs = str(Path(inside).with_name("blobs"))
+                if blobs in meta["mounts"]:
+                    shown[blobs] = meta["mounts"][blobs]
         for inside, local in sorted(shown.items()):
             cmd += ["-v", f"{local}:{inside}:ro"]
     for key, value in env.items():
