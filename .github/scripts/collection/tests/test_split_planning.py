@@ -493,12 +493,18 @@ def test_job_stays_whole_when_a_launch_cannot_stand_alone(tmp_path, case, gpus, 
     root = tmp_path / "bundle"
     result = prepare(Path(source), root, config=config, split=True)
     assert reason in result["split"] and result["parts"] == ["job"]
+    model = {
+        "companion": FLASH,
+        "draft": FLASH,
+        "environment": "moonshotai/Kimi-K3",
+    }.get(case)
     assert inspect_bundle(root)["parts"] == {
         "job": {
             "input": "job.json",
             "kind": "config",
             "gpus": gpus,
             "digest": digest(config),
+            **({"checkpoints": {model: True}} if model else {}),
         }
     }
     assert not (root / "plans").exists()
@@ -564,7 +570,7 @@ def test_invalid_input_is_refused(parts, tmp_path, case, split, reason):
 def test_planner_failure_is_not_an_invalid_input(tmp_path, monkeypatch):
     helpers = tmp_path / "helpers"
     helpers.mkdir()
-    for filename in ("merge_release.py", "bridge.py", "LICENSE.Apache-2.0"):
+    for filename in ("merge_release.py", "bridge.py", "seed.py", "LICENSE.Apache-2.0"):
         shutil.copyfile(build.HELPERS / filename, helpers / filename)
     (helpers / "planner.py").write_text("raise RuntimeError('planner unavailable')\n")
     monkeypatch.setattr(build, "HELPERS", helpers)
