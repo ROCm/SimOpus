@@ -15,6 +15,16 @@ from pathlib import Path
 
 from perfctl.common import name, require
 
+
+def placement_excluded(intent, excluded):
+    """Check every node that can receive an attempt, including a queued pool."""
+    nodes = [intent["node"]] if intent["node"] else intent.get("queue_nodes")
+    return any(
+        alias == intent["site"] and (not nodes or node in nodes)
+        for alias, node in excluded
+    )
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
     request_id TEXT PRIMARY KEY,
@@ -372,25 +382,25 @@ class SchedulerStore:
 
     # -- attempts ---------------------------------------------------------
 
-    def open_site(self, db, site, node):
+    def open_site(self, db, intent):
         """Reject a new placement if the site or node was disabled meanwhile.
 
         A pause changes no row of a request. Asking in the transaction of the
         decision puts the two in one order: the pause came first and stops it,
         or the decision was made before the site was paused.
         """
+        site = intent["site"]
         if db.execute("SELECT 1 FROM paused_sites WHERE site=?", (site,)).fetchone():
             raise Conflict(f"site {site} is paused")
-        if db.execute(
-            "SELECT 1 FROM excluded_nodes WHERE site=? AND (node=? OR ?='')",
-            (site, node, node),
-        ).fetchone():
-            raise Conflict(f"node {node} is excluded at {site}")
+        if placement_excluded(
+            intent, db.execute("SELECT site,node FROM excluded_nodes")
+        ):
+            raise Conflict(f"placement includes an excluded node at {site}")
 
     def create_attempt(self, task, intent):
         """Record the complete intent before any site hears about it."""
         with self.write() as db:
-            self.open_site(db, intent["site"], intent["node"])
+            self.open_site(db, intent)
             self.insert(
                 db,
                 "attempts",
@@ -442,7 +452,7 @@ class SchedulerStore:
         """
         with self.write() as db:
             if sending:
-                self.open_site(db, attempt["site"], attempt["node"])
+                self.open_site(db, attempt["intent"])
             if request is not None:
                 status = db.execute(
                     "SELECT status FROM requests WHERE request_id=?", (request["id"],)

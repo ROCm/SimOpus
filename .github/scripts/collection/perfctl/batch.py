@@ -330,9 +330,43 @@ def batch_options(config, intent):
         "--nodes=1",
         "--ntasks=1",
     ]
-    if node := intent["node"]:
+    if "queue_nodes" in intent:
+        allowed = intent["queue_nodes"]
+        require(
+            not intent["node"]
+            and config.get("reservation")
+            and not (intent.get("resources") or {}).get("reservation")
+            and isinstance(allowed, list)
+            and allowed
+            and all(name(node) in config["nodes"] for node in allowed),
+            "invalid reservation placement",
+        )
+        excluded = sorted(set(map(name, config["nodes"])) - set(allowed))
+        if excluded:
+            flags.append("--exclude=" + ",".join(excluded))
+    elif node := intent["node"]:
         flags.append("--nodelist=" + name(node))
     return flags + allocation(config, intent)[0]
+
+
+def reserved_pool(config):
+    """Only a fixed active reservation can bound an unpinned Slurm submission."""
+    if not config.get("reservation"):
+        return False
+    reservation = name(config["reservation"])
+    record = native(["scontrol", "-o", "show", "reservation", reservation])
+    if len(record.splitlines()) != 1:
+        return False
+    fields = dict(token.split("=", 1) for token in record.split() if "=" in token)
+    if (
+        fields.get("ReservationName") != reservation
+        or fields.get("State") != "ACTIVE"
+        or "SPEC_NODES" not in fields.get("Flags", "").split(",")
+        or not fields.get("Nodes")
+    ):
+        return False
+    nodes = native(["scontrol", "show", "hostnames", fields["Nodes"]]).splitlines()
+    return set(nodes) == set(config["nodes"]) and len(nodes) == int(fields["NodeCnt"])
 
 
 def node_capacity(config):
@@ -361,6 +395,8 @@ def node_capacity(config):
             available=available,
             idle=state == "IDLE",
             partitions=fields["Partitions"].split(","),
+            total_gpus=total,
+            total_cpus=cpus,
             gpus=max(0, total - used),
             cpus=max(0, cpus - int(fields["CPUAlloc"])),
             memory=max(0, mem - int(fields["AllocMem"])) * 1024,

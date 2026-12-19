@@ -18,6 +18,7 @@ from .batch import (
     host_cpu_count,
     native,
     observe_batch,
+    reserved_pool,
     rocm_device_count,
     submit_batch,
     validate_capacity,
@@ -171,7 +172,13 @@ class Site:
         nodes = node_capacity(self.config)
         for node, row in nodes.items():
             row["cache"] = cache_hints(self.config, node)
-        return dict(nodes=nodes, jobs=sizes, running=running)
+        # A failure to prove the reservation scope only disables native queueing.
+        # The live node counters still suffice for a named placement.
+        try:
+            queue = bool(jobs) and reserved_pool(self.config)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            queue = False
+        return dict(nodes=nodes, jobs=sizes, running=running, queue=queue)
 
     def installed(self, intent):
         folder = self.bundle(intent)
@@ -347,6 +354,11 @@ class Site:
         self.check_approval(intent)
         node = intent["node"]
         require(not node or name(node) in self.config["nodes"], "unauthorized node")
+        if "queue_nodes" in intent:
+            require(
+                self.backend == "slurm" and reserved_pool(self.config),
+                "Slurm reservation no longer covers the approved nodes",
+            )
         if incoming is not None:
             # Verify the transfer before the site makes a placement decision.
             # No claim or native submission can precede atomic installation.
@@ -687,6 +699,12 @@ class Site:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             intent = read(folder / "intent.json")
             require(intent["attempt"] == aid, "wrong attempt")
+            if "queue_nodes" in intent:
+                node = os.environ.get("SLURMD_NODENAME")
+                require(
+                    node in intent["queue_nodes"] and node in self.config["nodes"],
+                    "allocation outside the approved reservation pool",
+                )
             if (folder / "audit.json").exists():
                 return self.observe(intent)
             try:

@@ -402,10 +402,19 @@ nodes in both settings files. Leave node exclusions out of the launcher.
 The gateway reads Slurm state, GPU, CPU, memory and partition membership. It
 sizes each task with the same policy that generates its submission flags,
 including overrides and the GPU used to give a host timer device visibility.
-The daemon budgets queued and newly assigned tasks against that snapshot.
-If the inventory is unavailable or no enabled node has room, the task stays
-pending for the next round. Slurm can still queue a submission if another job
-takes resources between the query and the allocation.
+The daemon budgets named placements against that snapshot. If the inventory
+is unavailable the task stays pending for the next round. Slurm can queue a
+named placement if another job takes the resources before allocation.
+
+When no enabled node has room, the daemon can let Slurm queue the job on
+any enabled node large enough to run it. This lets Slurm see a whole-node
+request even when smaller jobs keep taking each GPU as it becomes free.
+The site verifies that its active, fixed-node reservation covers exactly
+the configured inventory, both when reporting capacity and before accepting
+the job. It passes the daemon's exclusions to Slurm and checks the assigned
+node again before starting the worker. Slurm enforces node health while
+the job waits. Without a verified pool, or with an explicit node or
+reservation override, the daemon waits for a matching free node.
 
 For a task loading trained weights, the daemon prefers an available node
 holding the requested snapshot. A busy cache holder never blocks placement
