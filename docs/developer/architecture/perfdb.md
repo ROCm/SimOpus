@@ -227,7 +227,7 @@ by run id. Outside the database a run is named by the time its collection starte
 | Run status | Meaning | Read by predictions |
 | --- | --- | --- |
 | `running` | Registered and not ended | No |
-| `completed` | Ended with its stack recorded | Yes |
+| `completed` | Ended with its stack recorded, including runs with partial coverage or no measurements | Yes |
 | `failed` | Stopped by an error; rows stored before the failure stay | No |
 
 Every run records the stack its workers probed (`store.set_run_stack`) before
@@ -753,6 +753,8 @@ A completed run that holds rows of `deepseek-v4.1-flash/dspark_segments` is a **
 A prediction names no native run. The rows of every native run among the runs it reads
 answer a query: where several of them measured one point, the run that ended last answers
 ([coordinates of a work](../reference/native-segment-costs.md#coordinates-of-a-work-and-the-lookup)).
+Exact reads preserve a recorded zero. Analytical scaling uses positive timings
+as anchors.
 
 The engine set-up of a run is in the run-level columns of its rows. Besides the TP
 size a prediction reads two of them, the acceptance law and whether the attention

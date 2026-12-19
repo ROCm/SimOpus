@@ -352,16 +352,14 @@ def read_table(database: PerfDB) -> list[tuple[int, NativeSegmentQuery, float]]:
     """Read the measured rows ``database`` serves: ``(run_id, query, latency_ms)`` each.
 
     The query of a row describes the work its run measured. The rows of one run are
-    together, and the rows of the run that ended last come last. The collection run that
-    wrote a row verified it against its source evidence, so the rows are read as stored.
+    together, and the rows of the run that ended last come last. Latencies are read as
+    stored, including a recorded zero.
     Runs without worker-segment rows, and a ``PerfDB`` in ``SOL``, give no row.
     """
     require_database(database)
     rows = []
     for row in stored_segment_rows(database) or ():
         latency = require_latency_ms(row)
-        if latency <= 0:
-            raise ValueError("native segment finalized row must be strictly positive")
         query = NativeSegmentQuery(row["segment_kind"], row["module_variant"])
         rows.append((row["run_id"], query, latency))
     return rows

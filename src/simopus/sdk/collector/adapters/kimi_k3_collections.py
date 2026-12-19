@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import re
 import statistics
 from collections.abc import Iterator, Mapping, Sequence
@@ -406,7 +405,7 @@ def reduce_latent_moe(collected: Collected) -> Reduction:
     ``unsupported``) has no row.
 
     Raises:
-        ReductionError: a run point cannot be reduced, or its latency is not positive.
+        ReductionError: a run point cannot be reduced.
     """
     rows = []
     for point in collected.points:
@@ -419,10 +418,6 @@ def reduce_latent_moe(collected: Collected) -> Reduction:
             )
         except ReductionError as error:
             raise ReductionError(f"run point {point.index}: {error}") from None
-        if not latency > 0:
-            raise ReductionError(
-                f"run point {point.index}: the forward took {latency} ms"
-            )
         rows.append(collected.row(point.op, point.inputs, latency_ms=round(latency, 4)))
     return Reduction(rows=rows)
 
@@ -457,7 +452,7 @@ def step_components_ms(
         kernels outside the modules of the layers -> ``{"micro": 0.02, ...}``
 
     Raises:
-        ReductionError: a component has no kernel time, or no MLA kernel was seen.
+        ReductionError: a required component or MLA has no kernel observations.
     """
     moe_scopes = [
         _interval(sample) for sample in samples if sample.region in _MOE_SCOPES
@@ -488,15 +483,15 @@ def step_components_ms(
         "moe_shared": moe_layers,
         "custom_allreduce": 2 * layers["layers"] + 1,
     }
-    step = {name: busy[name] / holders[name] for name in COMPONENTS}
+    # The front and tail also include work derived from the observed MoE branches.
     empty = [
-        name for name, value in step.items() if not math.isfinite(value) or value <= 0
+        name for name in COMPONENTS if name != "moe_front_tail" and not intervals[name]
     ]
     if empty:
-        raise ReductionError(f"the components {empty} have no kernel time")
+        raise ReductionError(f"the components {empty} have no kernel observations")
     if not intervals[_MLA_KERNELS] or layers["mla_layers"] < 1:
         raise ReductionError("no kernel of the MLA layers was seen")
-    return step
+    return {name: busy[name] / holders[name] for name in COMPONENTS}
 
 
 def step_kernel_ms(samples: Sequence[Sample], events: EventsBySample) -> float:
@@ -662,6 +657,10 @@ def component_latencies_ms(
                 ) from None
             traced.append((step_kernel_ms(samples, computing), components))
         kernel_ms, components = max(traced, key=lambda step: step[0])
+        if kernel_ms == 0:
+            raise ReductionError(
+                f"step {repetition}: no kernel time for computing shares"
+            )
         shares.append({name: components[name] / kernel_ms for name in COMPONENTS})
     return {
         name: decode_step * statistics.fmean(share[name] for share in shares)

@@ -413,7 +413,8 @@ Rows are stored when a worker finishes its run points. If it fails while
 measuring, it stores no rows; completed workers' rows remain in the failed
 run. A point that the installed stack cannot execute is skipped with a
 warning and stores no row. Check the row count and worker output as well as
-the run status. Prediction reads only completed runs.
+the run status. Completed runs can have partial coverage. Timing warnings
+describe the stored measurements. Prediction reads only completed runs.
 
 The PerfDB does not retain the samples or trace files used to reduce a row;
 task files are in the [run directory](#run-files).

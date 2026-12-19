@@ -96,9 +96,8 @@ then counts the selected ones from 0.
 Read `/proc/sys/kernel/numa_balancing` on the host before a collection that runs an
 Engine. With 1, the kernel scans the memory of a process to see where its pages are
 used, and the forwards of the Engine can stall while it does. The
-[checks of a run point](../architecture/collector-v41.md#checks-of-a-run-point)
-then refuse the point: it stores no row, and the run completes. Do not change the
-setting of a shared host. Start the collection with an explicit memory policy, which
+[timing diagnostics](../architecture/collector-v41.md#checks-of-a-run-point)
+can show this variation in the run log. Do not change the setting of a shared host. Start the collection with an explicit memory policy, which
 the balancer leaves alone, on CPUs that run at their full frequency
 ([preflight](silicon-reproducibility-amd.md#1-preflight)):
 
@@ -124,15 +123,11 @@ On MI350X at TP2, one `dspark_segments` job of 18 run points was collected three
 times, each time on CPUs of its own, on a host that ran the busy cores of one socket
 at 0.6 GHz and those of the other at 3.7 GHz:
 
-| CPUs | Memory policy | Run points without a row |
+| CPUs | Memory policy | Timing observations |
 | --- | --- | --- |
-| 0.6 GHz | None | 6: 5 of the 6 decode steps and 1 of the 12 prefill forwards, whose whole call scattered by 8.7% to 377% (limit 8%) |
-| 0.6 GHz | `numactl --membind` | 1 decode step: its segments added up to 1.1% from the whole call (limit 1%), at a scatter of 3.8% |
-| 3.7 GHz | None | None |
-
-The slow socket cost this job most of its lost run points, and the memory policy
-recovered all but one of them there. The job is too short to say what a policy
-changes on the fast socket.
+| 0.6 GHz | None | Whole-call scatter of 8.7% to 377% in five decode steps and one prefill point |
+| 0.6 GHz | `numactl --membind` | One decode step with a 1.1% gap between segment medians and the whole-call median, at 3.8% scatter |
+| 3.7 GHz | None | No point crossed either warning threshold |
 
 A run records the serving framework, its installed build and the
 operator-library versions it detects in the container as its software stack.

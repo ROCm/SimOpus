@@ -208,13 +208,15 @@ class _Points:
         return {**self.shape[work], "run_id": self.run_id[work]}
 
     def anchors(self, tp_size: int, segment_kind: str) -> Any:
-        """Return the points of one segment kind as ``(shape, latency_ms)`` pairs."""
+        """Return the positive timings used to scale the analytical cost of a segment."""
         group = (tp_size, segment_kind)
         if group not in self._anchors:
             rows = tuple(
                 (self.shape[work], latency)
                 for work, latency in self.latency.items()
-                if work.tp_size == tp_size and work.segment_kind == segment_kind
+                if work.tp_size == tp_size
+                and work.segment_kind == segment_kind
+                and latency > 0
             )
             self._anchors[group] = _freeze_analytic_anchors(rows) or rows
         return self._anchors[group]

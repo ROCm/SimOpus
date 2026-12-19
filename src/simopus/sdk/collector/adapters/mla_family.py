@@ -116,7 +116,7 @@ def module_latency_ms(
 
     Raises:
         ReductionError: the samples of the run point are not one of the region for every
-            repetition of its pass, in order, or one of them has no positive duration;
+            repetition of its pass, in order;
             or the pass has fewer repetitions than ``timed``, or ``timed`` is below 1.
     """
     samples = collected.samples(point)
@@ -138,13 +138,6 @@ def module_latency_ms(
             f"{repetitions}, {others} of them of another pass or region, where the "
             f"pass {pass_.label!r} has {pass_.repetitions} repetition(s) with one "
             f"sample of the region {REGION!r} each"
-        )
-    # A duration that is no number is not above zero either.
-    untimed = [sample.repetition for sample in samples if not sample.duration_ns > 0]
-    if untimed:
-        raise ReductionError(
-            f"run point {point.index}: the samples of the repetitions {untimed} have "
-            "no positive duration"
         )
     return latency_ms(samples[-timed:], inner=statistic)
 

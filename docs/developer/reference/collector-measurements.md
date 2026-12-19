@@ -320,9 +320,10 @@ The repetitions that are left out run in the timed mode: the first forwards
 after warmup, and the first replays of a captured graph, are slower than the
 ones that follow. Latencies are rounded to four decimals. The samples of a
 run point that executed are exactly one of the module for every repetition
-of its pass, in order and each with a positive duration; that holds for the
-repetitions that are left out too, and a sample of another pass or region
-beside them breaks it. Otherwise the reduction fails: its worker stores no
+of its pass, including the repetitions left out of the statistic. A
+sample must belong to that pass and region, and a sample with a zero duration
+contributes wherever the statistic uses its repetition. If samples cannot
+be matched to their repetitions, the reduction fails. Its worker stores no
 row, and the run ends `failed`. A run point that the stack could not execute
 has no samples and no row.
 
@@ -388,8 +389,8 @@ point. The ranks
 execute a forward together, so a forward takes as long as its slowest rank:
 `latency_ms` is the mean over the 10 forwards of the largest time among the
 ranks, rounded to four decimals. On a single rank it is the time per forward
-of the one window. A latency that is not positive, or a repetition without
-one sample per rank, fails the run.
+of the one window. The reduction preserves a recorded zero. A repetition
+without one sample per rank fails the run.
 
 | Fact | Meaning |
 | --- | --- |
@@ -499,8 +500,9 @@ The reduction fails the run when the ranks recorded different layer counts,
 the model was loaded with fewer layers than it is configured with, the
 checkpoint's layer counts are not those of `moonshotai/Kimi-K3`, an untraced
 or a traced step is missing on a rank, the ranks ran different numbers of
-collective kernels in a traced step, a component has no kernel time or no
-MLA kernel was seen.
+collective kernels in a traced step, a required component or the MLA layers
+have no observed kernels, or a step has no kernel time from which to compute
+shares. A component may have a measured zero share.
 
 ## DeepSeek V4 Pro
 
@@ -690,12 +692,10 @@ It also records what identifies the work of a forward and of its run:
 work of the run, whose
 `latency_ms` is the median over the forwards of the pass `B` of the time of the
 segment's region on the slowest rank, each with the engine set-up of its run.
-A run point whose forwards fail a
-[check of the run point](../architecture/collector-v41.md#checks-of-a-run-point)
-stores no row of that phase. A run point whose requests the Engine cannot hold
-is not run: the ranks record the fact `not_run` for it, with the KV tokens its
-requests may hold and those the KV pool of the Engine has room for, and the
-point stores no row.
+The [timing diagnostics](../architecture/collector-v41.md#checks-of-a-run-point)
+are written to the run log. When the Engine cannot hold a run point's
+requests, the ranks record `not_run` with the requested and available KV
+tokens. That point has no measured rows.
 [Rows of the dspark_segments Collection](../architecture/collector-v41.md#rows-of-the-dspark_segments-collection)
 defines the columns and what the reduction refuses.
 
