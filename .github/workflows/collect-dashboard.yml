@@ -1,44 +1,94 @@
 name: Collect Dashboard
-run-name: Collect Dashboard · ${{ inputs.config || 'all' }}
 on:
-  workflow_call:
-    inputs:
-      config:
-        required: true
-        type: string
   workflow_dispatch:
-    inputs:
-      config:
-        description: Collection job
-        required: true
-        type: choice
-        default: deepseek-r1
-        options:
-          - all
-          - deepseek-r1
-          - deepseek-r1-0528-mxfp4
-          - glm-5.2-mxfp4
-          - qwen3.5-397b-a17b
-          - kimi-k3
-          - deepseek-v4.1-flash-tp2
-          - deepseek-v4.1-flash-tp4
-          - deepseek-v4.1-flash-server-prompt
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  collect:
-    name: ${{ matrix.config }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config: >-
-          ${{ fromJSON(inputs.config == 'all' &&
-          '["deepseek-r1","deepseek-r1-0528-mxfp4","glm-5.2-mxfp4","qwen3.5-397b-a17b","kimi-k3",
-          "deepseek-v4.1-flash-tp2","deepseek-v4.1-flash-tp4","deepseek-v4.1-flash-server-prompt"]'
-          || format('[{0}]', toJSON(inputs.config))) }}
-    uses: ./.github/workflows/collect.yml
-    with:
-      config: .github/config/collector/${{ matrix.config }}.yaml
-      site: cluster
+  r1:
+    name: deepseek-r1
+    uses: ./.github/workflows/collect-dashboard-deepseek-r1.yml
+  r1_mxfp4:
+    name: deepseek-r1-0528-mxfp4
+    uses: ./.github/workflows/collect-dashboard-deepseek-r1-0528-mxfp4.yml
+  glm:
+    name: glm-5.2-mxfp4
+    uses: ./.github/workflows/collect-dashboard-glm-5.2-mxfp4.yml
+  qwen:
+    name: qwen3.5-397b-a17b
+    uses: ./.github/workflows/collect-dashboard-qwen3.5-397b-a17b.yml
+  kimi:
+    name: kimi-k3
+    uses: ./.github/workflows/collect-dashboard-kimi-k3.yml
+  flash_tp2:
+    name: deepseek-v4.1-flash-tp2
+    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp2.yml
+  flash_tp4:
+    name: deepseek-v4.1-flash-tp4
+    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp4.yml
+  flash_prompt:
+    name: deepseek-v4.1-flash-server-prompt
+    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-server-prompt.yml
+
+  merge:
+    name: Merge Dashboard PerfDB
+    needs: [r1, r1_mxfp4, glm, qwen, kimi, flash_tp2, flash_tp4, flash_prompt]
+    runs-on: collect
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the collection revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          lfs: false
+      - name: Reserve a fresh directory for this merge
+        id: work
+        run: |
+          set -euo pipefail
+          echo "dir=$(mktemp -d "$RUNNER_TEMP/dashboard.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+      - name: Download each collection into its own directory
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # Use the actual uploads, including successful jobs kept by a partial re-run.
+          artifact-ids: >-
+            ${{ needs.r1.outputs.artifact_id }},
+            ${{ needs.r1_mxfp4.outputs.artifact_id }},
+            ${{ needs.glm.outputs.artifact_id }},
+            ${{ needs.qwen.outputs.artifact_id }},
+            ${{ needs.kimi.outputs.artifact_id }},
+            ${{ needs.flash_tp2.outputs.artifact_id }},
+            ${{ needs.flash_tp4.outputs.artifact_id }},
+            ${{ needs.flash_prompt.outputs.artifact_id }}
+          path: ${{ steps.work.outputs.dir }}/inputs
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Verify and merge the eight collections
+        env:
+          SIMOPUS_COLLECTION_RESULT: ${{ steps.work.outputs.dir }}
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/src${PYTHONPATH:+:$PYTHONPATH}"
+          export SIMOPUS_PERFDB_DIR="$SIMOPUS_COLLECTION_RESULT/seed"
+          python3 .github/scripts/collection/perfctl/seed.py "$SIMOPUS_PERFDB_DIR/perfdb.sqlite"
+          python3 .github/scripts/collection/merge_dashboard.py "$SIMOPUS_COLLECTION_RESULT"
+      - name: Upload the merged Dashboard PerfDB
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perfdb-dashboard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.work.outputs.dir }}/result/perfdb.sqlite
+            ${{ steps.work.outputs.dir }}/result/manifest.json
+          if-no-files-found: error
+      - name: Link the merged PerfDB in the run summary
+        env:
+          SIMOPUS_COLLECTION_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          echo "### [Download the merged Dashboard PerfDB]($SIMOPUS_COLLECTION_ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"

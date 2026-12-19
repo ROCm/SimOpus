@@ -1,0 +1,18 @@
+name: Collect Dashboard · Qwen3.5-397B-A17B
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the uploaded PerfDB artifact
+        value: ${{ jobs.collect.outputs.artifact_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    uses: ./.github/workflows/collect.yml
+    with:
+      config: .github/config/collector/qwen3.5-397b-a17b.yaml
+      site: cluster

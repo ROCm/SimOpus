@@ -1,0 +1,18 @@
+name: Collect Dashboard · DeepSeek-V4.1-Flash TP2
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the uploaded PerfDB artifact
+        value: ${{ jobs.collect.outputs.artifact_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    uses: ./.github/workflows/collect.yml
+    with:
+      config: .github/config/collector/deepseek-v4.1-flash-tp2.yaml
+      site: cluster
