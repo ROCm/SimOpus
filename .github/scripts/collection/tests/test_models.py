@@ -498,3 +498,57 @@ def test_model_hashing_uses_the_regular_file_reader(tmp_path):
     path.mkdir()
     with pytest.raises(InvalidReceipt, match="weights"):
         content_digest(path, info, None)
+
+
+def test_site_only_prepares_trained_targets_in_an_approved_snapshot(
+    tmp_path, monkeypatch
+):
+    repo, revision = "org/model", "1" * 40
+    relative = f"models--org--model/snapshots/{revision}"
+    role = "target/" + repo
+    policy = {"python": "/trusted/python", "snapshots": {repo: revision}}
+    spec = {"checkpoints": {repo: True}}
+    meta = {
+        "mounts": {"/hub": str(tmp_path)},
+        "model_paths": {role: "/hub/" + relative},
+    }
+    calls = []
+
+    def run(cmd, **options):
+        calls.append((cmd, options))
+        return models.subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(models.subprocess, "run", run)
+    monkeypatch.setenv("HF_TOKEN", "do-not-pass")
+    monkeypatch.setenv("PYTHONPATH", "/bundle")
+    models.prepare_weights(meta, {}, policy)
+    models.prepare_weights(meta, {"checkpoints": {repo: False}}, policy)
+    models.prepare_weights(meta, spec, None)
+    models.prepare_weights(meta | {"models": {role: "f" * 64}}, spec, policy)
+    models.prepare_weights(meta | {"model_paths": {role: "/hub/custom"}}, spec, policy)
+    models.prepare_weights(meta, spec, policy | {"snapshots": {repo: "2" * 40}})
+    assert not calls
+    models.prepare_weights(meta, spec, policy)
+    [(cmd, options)] = calls
+    assert cmd[:3] == ["/trusted/python", "-IB", "-c"]
+    assert cmd[-2:] == [repo, str(tmp_path / relative)]
+    assert options["cwd"] == "/"
+    assert not {"HF_TOKEN", "PYTHONPATH"} & options["env"].keys()
+    assert options["stderr"] == options["stdout"] == models.subprocess.DEVNULL
+    assert "do-not-pass" not in str(calls)
+    (tmp_path / "models--org--model").symlink_to(tmp_path.parent)
+    with pytest.raises(ValueError, match="links outside"):
+        models.prepare_weights(meta, spec, policy)
+
+
+@pytest.mark.parametrize(
+    "python,repo,revision",
+    [
+        ("python", "org/model", "1" * 40),
+        ("/bin/python", "org/..", "1" * 40),
+        ("/bin/python", "org/model", "main"),
+    ],
+)
+def test_site_rejects_unpinned_or_unsafe_downloads(python, repo, revision):
+    with pytest.raises(ValueError, match="model_downloads"):
+        models.check_downloads({"python": python, "snapshots": {repo: revision}})

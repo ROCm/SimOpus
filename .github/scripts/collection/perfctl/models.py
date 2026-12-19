@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import struct
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
@@ -290,3 +291,83 @@ def model_key(item):
         "model evidence mismatch",
     )
     return fingerprint(identities_)
+
+
+def check_downloads(policy):
+    """Only a site can authorize a Hub repository, revision and client installation."""
+    require(
+        isinstance(policy, dict)
+        and set(policy) == {"python", "snapshots"}
+        and isinstance(policy["python"], str)
+        and Path(policy["python"]).is_absolute()
+        and isinstance(policy["snapshots"], dict)
+        and all(
+            isinstance(model, str)
+            and re.fullmatch(r"[\w-]+/[\w.-]+", model)
+            and ".." not in model
+            and isinstance(revision, str)
+            and re.fullmatch("[a-f0-9]{40}", revision)
+            for model, revision in policy["snapshots"].items()
+        ),
+        "invalid model_downloads",
+    )
+
+
+def prepare_weights(meta, spec, policy):
+    """Fill only approved node-local snapshots, outside the offline measurement.
+
+    The isolated site interpreter imports the reviewed Collector installation.
+    It sees the account's normal Hub token file. Neither the submitted wheel nor
+    its working directory, environment or command line can supply client code.
+    """
+    if policy is None:
+        return
+    check_downloads(policy)
+    for model, revision in policy["snapshots"].items():
+        role = "target/" + model
+        if spec.get("checkpoints", {}).get(model) is not True or role in meta.get(
+            "models", {}
+        ):
+            continue
+        path = meta.get("model_paths", {}).get(role)
+        if not path:
+            continue
+        mounted = mount(path, meta.get("mounts"))
+        require(mounted, "unapproved site model mount")
+        root, cache = map(Path, mounted)
+        relative = Path("models--" + model.replace("/", "--")) / "snapshots" / revision
+        if str(root / relative) != path:
+            # Other paths remain strictly local, including custom checkpoints.
+            continue
+        target = cache / relative
+        require(
+            target.resolve() == cache.resolve() / relative,
+            "snapshot directory links outside its cache location",
+        )
+        try:
+            result = subprocess.run(
+                [
+                    policy["python"],
+                    "-IB",
+                    "-c",
+                    "from pathlib import Path; import sys; "
+                    "from simopus.sdk.collector.checkpoints import ensure_weights; "
+                    "ensure_weights(sys.argv[1], Path(sys.argv[2]))",
+                    model,
+                    str(target),
+                ],
+                cwd="/",
+                env={
+                    "HOME": str(Path.home()),
+                    "PATH": os.defpath,
+                    "HF_HUB_DISABLE_TELEMETRY": "1",
+                },
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            raise ValueError("site checkpoint client unavailable") from None
+        require(
+            result.returncode == 0, f"cannot prepare approved checkpoint for {model}"
+        )

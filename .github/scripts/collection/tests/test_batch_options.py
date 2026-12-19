@@ -108,3 +108,25 @@ def test_reject_invalid_shares_of_a_gpu(options):
         dict(backend="slurm", host_cpus="1-3", host_partition="host", **options),
         dict(INTENT, spec={"gpus": 0}),
     )
+
+
+def test_site_places_local_tokenizers_and_weights_on_their_cache_nodes():
+    from perfctl.site import check_site_options
+
+    site = dict(backend="slurm", nodes=["n1", "n2"], model_nodes={"a": "n1", "b": "n2"})
+    check_site_options(site)
+    with pytest.raises(ValueError, match="model_nodes"):
+        check_site_options(site | {"nodes": ["n1"]})
+    assert not any(
+        f.startswith("--nodelist") for f in batch.batch_options(site, INTENT)
+    )
+    for weights in (False, True):
+        spec = {"gpus": 2, "checkpoints": {"a": weights}}
+        assert "--nodelist=n1" in batch.batch_options(site, INTENT | {"spec": spec})
+        assert "--nodelist=n2" in batch.batch_options(
+            site, INTENT | {"spec": spec, "node": "n2"}
+        )
+    with pytest.raises(ValueError, match="different nodes"):
+        batch.batch_options(
+            site, INTENT | {"spec": {"gpus": 2, "checkpoints": {"a": True, "b": False}}}
+        )

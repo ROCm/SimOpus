@@ -120,6 +120,17 @@ def environment(root, home):
     )
 
 
+def checkpoint_needs(spec):
+    """Pass the per-task model requirements through the isolated build boundary."""
+    needs = spec.get("checkpoints", {})
+    require(
+        isinstance(needs, dict)
+        and all(isinstance(k, str) and type(v) is bool for k, v in needs.items()),
+        "invalid checkpoint requirements",
+    )
+    return {"checkpoints": needs} if needs else {}
+
+
 def planned_parts(planned):
     return {
         name(key): {
@@ -128,6 +139,7 @@ def planned_parts(planned):
             "gpus": spec["gpus"],
             "points": spec["points"],
             "seconds": spec["seconds"],
+            **checkpoint_needs(spec),
         }
         for key, spec in planned["parts"].items()
     }
@@ -292,7 +304,14 @@ def prepare(
         planned = inspect("split-" + kind if split else kind, root / path)
         needed = planned["gpus"]
         require(gpus is None or gpus == needed, "requested devices differ from the job")
-        parts = {name(job.stem): {"input": path, "kind": kind, "gpus": needed}}
+        parts = {
+            name(job.stem): {
+                "input": path,
+                "kind": kind,
+                "gpus": needed,
+                **checkpoint_needs(planned),
+            }
+        }
         note = planned.get("split")
         if "parts" in planned:
             launches = planned_parts(planned)

@@ -278,7 +278,15 @@ def batch_options(config, intent):
         "--nodes=1",
         "--ntasks=1",
     ]
-    if node := intent["node"]:
+    node = intent["node"]
+    if not node and "model_nodes" in config:
+        # A tokenizer-only task also needs the node holding its local files.
+        homes = config["model_nodes"]
+        targets = intent["spec"].get("checkpoints", {})
+        nodes = {homes[model] for model in targets if model in homes}
+        require(len(nodes) <= 1, "checkpoints require different nodes")
+        node = next(iter(nodes), None)
+    if node:
         flags.append("--nodelist=" + name(node))
     for key in ("account", "partition", "qos", "reservation"):
         value = (

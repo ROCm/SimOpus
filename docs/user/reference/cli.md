@@ -273,10 +273,9 @@ each worker process of a run executes is a row of the table `run_worker`.
 A job file that holds an unknown key is refused with the path of the key.
 
 The operator starts the container, and `HIP_VISIBLE_DEVICES` selects its GPUs by
-index. A Collection that reads the checkpoint of its model, its trained
-weights or its tokenizer, takes the directory from the
-[`checkpoint`](collect-jobs.md#entries) of its model entry; SimOpus downloads
-nothing.
+index. The Collector [resolves checkpoints](collect-jobs.md#checkpoint-resolution)
+before execution. Only a task that loads trained weights can trigger a Hub
+download. A dry run, tokenizer or configuration lookup stays local.
 
 A prediction reads the `completed` runs its recipe names; see
 [from collection to prediction](../collector-guide.md#from-collection-to-prediction).

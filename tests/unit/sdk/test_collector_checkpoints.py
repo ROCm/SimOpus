@@ -1,0 +1,114 @@
+"""Checkpoint preparation uses local files and a stand-in for the Hub client."""
+
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from simopus.sdk.collector.checkpoints import ensure_weights
+
+MODEL = "org/model"
+REVISION = "a" * 40
+
+
+def snapshot(cache):
+    return cache / "models--org--model" / "snapshots" / REVISION
+
+
+def checkpoint(root):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "config.json").write_text("{}")
+    (root / "model.safetensors").write_bytes(b"local")
+    return root
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    calls = []
+
+    def download(**kwargs):
+        calls.append(kwargs)
+        if "local_dir" in kwargs:
+            return str(checkpoint(Path(kwargs["local_dir"])))
+        return str(checkpoint(snapshot(Path(kwargs.get("cache_dir", tmp_path)))))
+
+    client = SimpleNamespace(
+        snapshot_download=download, try_to_load_from_cache=lambda *_: None
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", client)
+    return calls, client
+
+
+def test_complete_target_never_needs_a_hub_client(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    assert ensure_weights(MODEL, checkpoint(tmp_path)) == tmp_path
+
+
+def test_default_uses_cached_revision_without_network(tmp_path, hub):
+    calls, client = hub
+    root = checkpoint(snapshot(tmp_path))
+    client.try_to_load_from_cache = lambda *_: str(root / "config.json")
+    assert ensure_weights(MODEL, None) == root
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "where", ["unspecified", "missing", "empty", "pinned", "partial"]
+)
+def test_fetch_missing_weights_only_once(tmp_path, hub, where):
+    calls, _ = hub
+    root = tmp_path / "custom"
+    expected = {"repo_id": MODEL}
+    if where == "unspecified":
+        root = None
+    elif where in {"pinned", "partial"}:
+        root = snapshot(tmp_path)
+        expected.update(cache_dir=str(tmp_path), revision=REVISION)
+        if where == "partial":
+            root.mkdir(parents=True)
+            (root / "config.json").write_text("{}")
+            (root / "model.safetensors.index.json").write_text(
+                json.dumps({"weight_map": {"a": "model.safetensors"}})
+            )
+            (root / "model.safetensors").touch()
+    else:
+        if where == "empty":
+            root.mkdir()
+        expected["local_dir"] = str(root)
+    result = ensure_weights(MODEL, root)
+    assert result == (root or snapshot(tmp_path))
+    assert ensure_weights(MODEL, result) == result
+    assert calls == [expected]
+
+
+def test_never_overwrite_custom_files_or_switch_a_pinned_repo(tmp_path, hub):
+    calls, _ = hub
+    (tmp_path / "config.json").write_text("original")
+    with pytest.raises(ValueError, match="overwrite"):
+        ensure_weights(MODEL, tmp_path)
+    assert (tmp_path / "config.json").read_text() == "original"
+    with pytest.raises(ValueError, match="invalid Hub snapshot"):
+        ensure_weights("another/repo", snapshot(tmp_path))
+    assert not calls
+
+
+def test_failed_download_has_no_signed_url_or_token(hub):
+    _, client = hub
+
+    def failed(**kwargs):
+        raise OSError("https://example.test/?token=private")
+
+    client.snapshot_download = failed
+    with pytest.raises(ValueError, match="could not download") as result:
+        ensure_weights(MODEL, None)
+    assert "private" not in str(result.value)
+    assert result.value.__suppress_context__
+
+
+def test_incomplete_download_is_not_used(tmp_path, hub):
+    _, client = hub
+    client.snapshot_download = lambda **kwargs: str(tmp_path)
+    with pytest.raises(ValueError, match="incomplete"):
+        ensure_weights(MODEL, tmp_path)

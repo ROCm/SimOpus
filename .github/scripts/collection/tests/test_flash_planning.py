@@ -42,6 +42,7 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
     prepare(Path(source), root, config=config, image=image)
     meta = inspect_bundle(root)
     assert meta["parts"]["flash"]["gpus"] == gpus
+    assert meta["parts"]["flash"]["checkpoints"] == {entry["model"]: bool(gpus)}
     settings = dict(
         backend="slurm",
         images=[image],
@@ -119,6 +120,7 @@ def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(
     assert seconds == [523, 525, 426, 427, 429, 429]
     for key, spec in meta["parts"].items():
         assert spec["kind"] == "plan"
+        assert spec["checkpoints"] == {"deepseek-ai/DeepSeek-V4.1-Flash": True}
         # A part is a complete plan of the same launch, for an Engine of its size.
         part = read(root / spec["input"])
         assert part["launch"]["engine_arguments"] == {"tp_size": spec["gpus"]}

@@ -34,7 +34,7 @@ from .common import (
     sync,
 )
 from .delivery import BundleTransferError, header, install, send, ssh
-from .models import approved, check_mounts, identities, verify_models
+from .models import approved, check_downloads, check_mounts, identities, verify_models
 from .worker import (
     RUNTIMES,
     approved_image,
@@ -79,6 +79,19 @@ def check_site_options(config):
         require(config["backend"] in BACKENDS, "unknown scheduler")
     if "model_mounts" in config:
         check_mounts(config["model_mounts"])
+    if "model_downloads" in config:
+        check_downloads(config["model_downloads"])
+    if "model_nodes" in config:
+        nodes = config["model_nodes"]
+        require(
+            config.get("backend") == "slurm"
+            and isinstance(nodes, dict)
+            and all(
+                isinstance(model, str) and name(node) in config.get("nodes", [])
+                for model, node in nodes.items()
+            ),
+            "invalid model_nodes",
+        )
     if "idle_check" in config:
         require(
             config.get("backend") == "direct" and config.get("isolated") is False,

@@ -183,8 +183,8 @@ class Entry(BaseModel):
     )
     checkpoint: Path | None = Field(
         None,
-        description="Model entry: directory of the trained weights, for the Collections "
-        "that load them",
+        description="Local model directory. Only tasks loading trained weights can "
+        "fetch a missing checkpoint from the Hub.",
     )
 
     @model_validator(mode="after")
