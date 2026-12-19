@@ -1,0 +1,13 @@
+name: Validate Dashboard on the collection runner
+run-name: Validate Dashboard · deepseek-r1 · 35fcaf1
+on:
+  push:
+    branches: [ci/dashboard-collection-live]
+    paths: [.github/workflows/dashboard-validation.yml]
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    uses: ./.github/workflows/collect-dashboard.yml
+    with:
+      config: deepseek-r1
