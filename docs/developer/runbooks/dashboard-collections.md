@@ -6,6 +6,19 @@ their collections cover and what a prediction from a PerfDB collected on a host 
 
 [Run a collection](standard-collection.md) has the commands of a collection.
 
+In GitHub Actions, [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
+offers one job per file in [the Dashboard job directory](../../../.github/config/collector/).
+Choose a single job or `all` to run the five model jobs and the three Flash jobs.
+Each job publishes its own PerfDB and manifest. The manifest identifies the revision
+and input file used to build its plan.
+
+The Flash jobs in that directory specify their own grids. TP2 requests 436 prefill
+and 235 decode points, TP4 requests 406 prefill and 192 decode points, and
+`server_prompt` requests 64 points on each of the two prompt paths. The table
+below describes the default family plan. To inspect coverage of a workflow run,
+compare its stored works with the grid at the revision in its manifest. Keep every
+measured point even when coverage is partial.
+
 The Built-in Estimator predicts the curves of five models from the official recipes of
 [`docs/examples/estimator/support-recipes/`](../../examples/estimator/support-recipes/README.md).
 To predict a recipe from a PerfDB collected on a host, collect the model of the recipe
