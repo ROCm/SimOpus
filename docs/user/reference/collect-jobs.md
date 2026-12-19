@@ -272,8 +272,11 @@ The invocation records the resolved directory in `launch.checkpoint`.
 - A path ending in `models--ORG--MODEL/snapshots/COMMIT` selects that cache
   and full Hub commit. The Collector checks `config.json` and the indexed
   shards before fetching missing files. Mount the whole cache so links to
-  `blobs/` work. A missing or empty custom directory receives a local copy.
-  The Collector refuses to overwrite an incomplete custom directory.
+  `blobs/` work. When no index is present, a numbered shard set must
+  contain every part. A missing or empty custom directory receives a local
+  copy. In a nonempty custom directory without complete weights, the
+  Collector uses a separate Hub snapshot below that directory. The invocation
+  names the snapshot and the original loose files stay untouched.
 - [Daemon sites](../../../.github/scripts/collection/README.md#site-settings)
   require a named snapshot for automatic downloads. An approved site can
   prepare it in the node cache before mounting it read-only. The measurement

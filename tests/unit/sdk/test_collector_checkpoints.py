@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from simopus.sdk.collector.checkpoints import ensure_weights
+from simopus.sdk.collector.checkpoints import ensure_weights, has_weights
 
 MODEL = "org/model"
 REVISION = "a" * 40
@@ -35,7 +35,7 @@ def hub(tmp_path, monkeypatch):
         return str(checkpoint(snapshot(Path(kwargs.get("cache_dir", tmp_path)))))
 
     client = SimpleNamespace(
-        snapshot_download=download, try_to_load_from_cache=lambda *_: None
+        snapshot_download=download, try_to_load_from_cache=lambda *_, **kwargs: None
     )
     monkeypatch.setitem(sys.modules, "huggingface_hub", client)
     return calls, client
@@ -83,15 +83,40 @@ def test_fetch_missing_weights_only_once(tmp_path, hub, where):
     assert calls == [expected]
 
 
-def test_never_overwrite_custom_files_or_switch_a_pinned_repo(tmp_path, hub):
-    calls, _ = hub
+def test_custom_directory_with_metadata_only_keeps_its_files(tmp_path, hub):
+    calls, client = hub
     (tmp_path / "config.json").write_text("original")
-    with pytest.raises(ValueError, match="overwrite"):
-        ensure_weights(MODEL, tmp_path)
+    target = ensure_weights(MODEL, tmp_path)
+    assert target == snapshot(tmp_path)
+    assert calls == [{"repo_id": MODEL, "cache_dir": str(tmp_path)}]
     assert (tmp_path / "config.json").read_text() == "original"
+    assert (target / "config.json").read_text() == "{}"
+
+    def local(repo, name, *, cache_dir):
+        assert repo == MODEL and cache_dir == str(tmp_path)
+        return str(target / name)
+
+    client.try_to_load_from_cache = local
+    assert ensure_weights(MODEL, tmp_path) == target
+    assert len(calls) == 1
+
+
+def test_never_switch_a_pinned_repo(tmp_path, hub):
+    calls, _ = hub
     with pytest.raises(ValueError, match="invalid Hub snapshot"):
         ensure_weights("another/repo", snapshot(tmp_path))
     assert not calls
+
+
+def test_partial_shards_before_the_index_is_available(tmp_path):
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"first")
+    assert not has_weights(tmp_path)
+    last = tmp_path / "model-00002-of-00002.safetensors"
+    last.touch()
+    assert not has_weights(tmp_path)
+    last.write_bytes(b"last")
+    assert has_weights(tmp_path)
 
 
 def test_failed_download_has_no_signed_url_or_token(hub):

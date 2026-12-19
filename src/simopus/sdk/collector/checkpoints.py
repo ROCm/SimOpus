@@ -41,18 +41,32 @@ def indexed_shards(root: Path) -> tuple[int, list[str]]:
 
 def has_weights(root: Path) -> bool:
     """Check a local target before importing a Hub client or asking for a download."""
-    if not (root / "config.json").is_file():
+    config = root / "config.json"
+    if not config.is_file() or not config.stat().st_size:
         return False
     if (root / "model.safetensors.index.json").is_file():
         return not indexed_shards(root)[1]
-    return any(p.is_file() and p.stat().st_size for p in root.glob("*.safetensors"))
+    # Concurrent snapshot clients can see the first shard before the index.
+    # Count numbered parts even in a checkpoint published without an index.
+    files = [p for p in root.glob("*.safetensors") if p.is_file() and p.stat().st_size]
+    parts: dict[tuple[str, int], set[int]] = {}
+    for path in files:
+        match = re.fullmatch(r"(.+)-(\d+)-of-(\d+)\.safetensors", path.name)
+        if match:
+            stem, number, count = match.groups()
+            parts.setdefault((stem, int(count)), set()).add(int(number))
+    return bool(files) and all(
+        len(found) == count and min(found) == 1 and max(found) == count
+        for (_, count), found in parts.items()
+    )
 
 
 def ensure_weights(model: str, directory: Path | None) -> Path:
     """Reuse a local target or fetch one snapshot, preserving a pinned Hub revision.
 
-    A named Hub snapshot is completed in its cache. An existing custom directory
-    may contain local changes, so never populate it over the user's files.
+    A named Hub snapshot is completed in its cache. A nonempty custom directory
+    with missing weights can host a separate Hub snapshot without changing or
+    mixing in the user's loose files.
     """
     options = {}
     if directory is not None:
@@ -70,10 +84,8 @@ def ensure_weights(model: str, directory: Path | None) -> Path:
         elif not directory.exists() or not any(directory.iterdir()):
             options = {"local_dir": str(directory)}
         else:
-            raise ValueError(
-                f"{model}: incomplete checkpoint at {directory}. Refusing to overwrite "
-                "local files. Use an empty directory or a pinned Hub snapshot."
-            )
+            options = {"cache_dir": str(directory)}
+            directory = None  # The resolved checkpoint is a snapshot inside this cache.
     try:
         from huggingface_hub import snapshot_download
     except ImportError as error:
@@ -86,7 +98,7 @@ def ensure_weights(model: str, directory: Path | None) -> Path:
             # Reuse the cached default revision without contacting the Hub.
             from huggingface_hub import try_to_load_from_cache
 
-            cached = try_to_load_from_cache(model, "config.json")
+            cached = try_to_load_from_cache(model, "config.json", **options)
             if isinstance(cached, str) and has_weights(Path(cached).parent):
                 return Path(cached).absolute().parent
         result = Path(snapshot_download(repo_id=model, **options)).absolute()
