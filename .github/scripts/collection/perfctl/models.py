@@ -299,7 +299,9 @@ def check_downloads(policy):
     """Only a site can authorize a Hub repository, revision and client installation."""
     require(
         isinstance(policy, dict)
-        and set(policy) == {"python", "snapshots"}
+        and {"python", "snapshots"}
+        <= policy.keys()
+        <= {"python", "snapshots", "private_cache"}
         and isinstance(policy["python"], str)
         and Path(policy["python"]).is_absolute()
         and isinstance(policy["snapshots"], dict)
@@ -313,6 +315,16 @@ def check_downloads(policy):
         ),
         "invalid model_downloads",
     )
+    if "private_cache" in policy:
+        cache = policy["private_cache"]
+        require(
+            isinstance(cache, str)
+            and Path(cache).is_absolute()
+            and Path(cache).parent != Path(cache)
+            and ":" not in cache
+            and ".." not in Path(cache).parts,
+            "invalid model_downloads private_cache",
+        )
 
 
 def snapshot_path(model, revision):
@@ -368,11 +380,11 @@ def report_cache(site, node):
     policy = site.get("model_downloads")
     if not policy or node not in site.get("nodes", []):
         return
+    roots = list(site.get("model_mounts", {}).values())
+    if "private_cache" in policy:
+        roots.append(policy["private_cache"])
     paths = {
-        model: [
-            str(Path(root) / snapshot_path(model, revision))
-            for root in site.get("model_mounts", {}).values()
-        ]
+        model: [str(Path(root) / snapshot_path(model, revision)) for root in roots]
         for model, revision in policy["snapshots"].items()
     }
     try:
@@ -416,6 +428,113 @@ def cache_hints(site, node):
     return hints
 
 
+PREPARE_SNAPSHOT = """
+import errno
+import sys
+from pathlib import Path
+from simopus.sdk.collector.checkpoints import ensure_weights, has_weights
+
+mode, model, path = sys.argv[1:]
+try:
+    if mode == "probe":
+        sys.exit(0 if has_weights(Path(path)) else 3)
+    ensure_weights(model, Path(path))
+except Exception as error:
+    # The SDK may wrap a Hub error containing a signed URL. Export only a code.
+    cause = error.__context__ or error
+    status = getattr(getattr(cause, "response", None), "status_code", None)
+    if status in (401, 403, 404, 429):
+        sys.exit(status - 300)
+    if isinstance(cause, OSError):
+        if cause.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+            sys.exit(4)
+        if cause.errno in (errno.ENOSPC, errno.EDQUOT):
+            sys.exit(5)
+    sys.exit(1)
+"""
+
+
+def site_snapshot(policy, model, cache, relative, *, probe=False):
+    """Return False only for a cache miss during a read-only probe."""
+    target = cache / relative
+    require(
+        target.resolve() == cache.resolve() / relative,
+        "snapshot directory links outside its cache location",
+    )
+    try:
+        result = subprocess.run(
+            [
+                policy["python"],
+                "-IB",
+                "-c",
+                PREPARE_SNAPSHOT,
+                "probe" if probe else "prepare",
+                model,
+                str(target),
+            ],
+            cwd="/",
+            env=client_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        raise ValueError("site checkpoint client unavailable") from None
+    if probe and result.returncode == 3:
+        return False
+    detail = {4: " (cache permissions)", 5: " (cache space or quota)"}.get(
+        result.returncode, ""
+    )
+    if result.returncode in (101, 103, 104, 129):
+        detail = f" (Hub HTTP {result.returncode + 300})"
+    require(
+        result.returncode == 0,
+        f"cannot prepare approved checkpoint for {model}{detail}",
+    )
+    return True
+
+
+def writable_cache(cache, relative):
+    repo = cache / relative.parts[0]
+    directories = (
+        cache,
+        cache / ".locks",
+        cache / ".locks" / repo.name,
+        repo,
+        repo / "blobs",
+        repo / "snapshots",
+        cache / relative,
+    )
+    return cache.is_dir() and all(
+        not path.exists() or os.access(path, os.W_OK | os.X_OK) for path in directories
+    )
+
+
+def repository_mounts(meta, replacements):
+    """Split a Hub mount by repository so no bind can shadow another input."""
+    mounts = dict(meta["mounts"])
+    for root in {inside.parent for inside in replacements}:
+        primary = Path(mounts.pop(next(key for key in mounts if Path(key) == root)))
+        for role, path in meta["model_paths"].items():
+            if not Path(path).is_relative_to(root):
+                continue
+            parts = Path(path).relative_to(root).parts
+            require(parts, "cannot remap a model at the cache root")
+            inside = root / parts[0]
+            local = primary / parts[0]
+            if inside in replacements:
+                require(
+                    role not in meta.get("models", {}), "cannot remap a verified model"
+                )
+                local = replacements[inside]
+            require(
+                local.resolve() == local.parent.resolve() / local.name,
+                "repository links outside its cache location",
+            )
+            mounts[str(inside)] = str(local)
+    return mounts
+
+
 def prepare_weights(meta, spec, policy):
     """Fill only approved node-local snapshots, outside the offline measurement.
 
@@ -424,8 +543,9 @@ def prepare_weights(meta, spec, policy):
     its working directory, environment or command line can supply client code.
     """
     if policy is None:
-        return
+        return None
     check_downloads(policy)
+    replacements = {}
     for model, revision in policy["snapshots"].items():
         role = "target/" + model
         if spec.get("checkpoints", {}).get(model) is not True or role in meta.get(
@@ -442,31 +562,29 @@ def prepare_weights(meta, spec, policy):
         if str(root / relative) != path:
             # Other paths remain strictly local, including custom checkpoints.
             continue
-        target = cache / relative
-        require(
-            target.resolve() == cache.resolve() / relative,
-            "snapshot directory links outside its cache location",
-        )
+        private = Path(policy["private_cache"]) if "private_cache" in policy else None
+        if private is None or (
+            writable_cache(cache, relative) and not (private / relative).is_dir()
+        ):
+            site_snapshot(policy, model, cache, relative)
+            continue
+        if site_snapshot(policy, model, cache, relative, probe=True):
+            continue
         try:
-            result = subprocess.run(
-                [
-                    policy["python"],
-                    "-IB",
-                    "-c",
-                    "from pathlib import Path; import sys; "
-                    "from simopus.sdk.collector.checkpoints import ensure_weights; "
-                    "ensure_weights(sys.argv[1], Path(sys.argv[2]))",
-                    model,
-                    str(target),
-                ],
-                cwd="/",
-                env=client_environment(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            private.mkdir(mode=0o700, exist_ok=True)
+            info = private.stat()
+            require(
+                private.resolve() == private
+                and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077,
+                "unsafe private model cache",
             )
+            # Concurrent shards share the download. Recheck after taking the lock.
+            repo = relative.parts[0]
+            with (private / (repo + ".lock")).open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                site_snapshot(policy, model, private, relative)
         except OSError:
-            raise ValueError("site checkpoint client unavailable") from None
-        require(
-            result.returncode == 0, f"cannot prepare approved checkpoint for {model}"
-        )
+            raise ValueError("private model cache unavailable") from None
+        replacements[root / repo] = private / repo
+    return repository_mounts(meta, replacements) if replacements else None

@@ -552,3 +552,175 @@ def test_site_only_prepares_trained_targets_in_an_approved_snapshot(
 def test_site_rejects_unpinned_or_unsafe_downloads(python, repo, revision):
     with pytest.raises(ValueError, match="model_downloads"):
         models.check_downloads({"python": python, "snapshots": {repo: revision}})
+
+
+@pytest.mark.parametrize("path", ["relative", "/", "/mnt/../tmp", "/tmp:a", None])
+def test_private_cache_needs_an_absolute_directory(path):
+    with pytest.raises(ValueError, match="private_cache"):
+        models.check_downloads(
+            dict(python="/bin/python", snapshots={}, private_cache=path)
+        )
+
+
+@pytest.fixture
+def private_hub(tmp_path, monkeypatch):
+    model, revision = "org/model", "e" * 40
+    relative = models.snapshot_path(model, revision)
+    primary = tmp_path / "shared"
+    primary.mkdir()
+    private = tmp_path / "private"
+    policy = dict(
+        python="/site/python", snapshots={model: revision}, private_cache=str(private)
+    )
+    meta = dict(
+        mounts={"/hub": str(primary)},
+        model_paths={"target/" + model: "/hub/" + str(relative)},
+    )
+    spec = dict(checkpoints={model: True})
+    calls = []
+
+    def prepare(cmd, **options):
+        assert cmd[:3] == ["/site/python", "-IB", "-c"]
+        mode, repo, path = cmd[-3:]
+        assert repo == model
+        calls.append((mode, Path(path)))
+        assert options["stderr"] == options["stdout"] == models.subprocess.DEVNULL
+        if mode == "probe":
+            code = 0 if (Path(path) / "model.safetensors").exists() else 3
+        else:
+            assert mode == "prepare"
+            Path(path).mkdir(parents=True, exist_ok=True)
+            (Path(path) / "model.safetensors").write_bytes(b"fixture")
+            code = 0
+        return models.subprocess.CompletedProcess(cmd, code)
+
+    access = os.access
+    monkeypatch.setattr(
+        models.os, "access", lambda path, mode: path != primary and access(path, mode)
+    )
+    monkeypatch.setattr(models.subprocess, "run", prepare)
+    return meta, spec, policy, primary, private, relative, calls
+
+
+def test_read_only_cache_hit_and_tokenizer_need_no_private_directory(private_hub):
+    meta, spec, policy, primary, private, relative, calls = private_hub
+    assert (
+        models.prepare_weights(meta, {"checkpoints": {"org/model": False}}, policy)
+        is None
+    )
+    assert not calls
+    (primary / relative).mkdir(parents=True)
+    (primary / relative / "model.safetensors").write_bytes(b"fixture")
+    assert models.prepare_weights(meta, spec, policy) is None
+    assert calls == [("probe", primary / relative)]
+    assert not private.exists()
+
+
+def test_private_repository_keeps_other_mounts_and_reports_hits(
+    private_hub, tmp_path, monkeypatch
+):
+    meta, spec, policy, primary, private, relative, calls = private_hub
+    meta["model_paths"]["draft"] = "/hub/models--org--draft/snapshots/2"
+    meta["models"] = {"draft": "a" * 64}
+    meta["mounts"]["/other"] = "/opt/other"
+    mounts = models.prepare_weights(meta, spec, policy)
+    assert calls == [("probe", primary / relative), ("prepare", private / relative)]
+    assert not list(primary.iterdir())
+    assert private.stat().st_mode & 0o777 == 0o700
+    assert mounts == {
+        "/hub/models--org--model": str(private / "models--org--model"),
+        "/hub/models--org--draft": str(primary / "models--org--draft"),
+        "/other": "/opt/other",
+    }
+    assert meta["mounts"]["/hub"] == str(primary)
+    models.check_mounts(mounts)
+    command, _ = worker.command(
+        tmp_path, tmp_path / "work", dict(meta, mounts=mounts, image="fixture"), ["-m"]
+    )
+    assert f"{private}/models--org--model:/hub/models--org--model:ro" in command
+    assert f"{primary}/models--org--draft:/hub/models--org--draft:ro" in command
+    assert f"{primary}:/hub:ro" not in command
+
+    def observe(cmd, **options):
+        assert str(private / relative) in json.loads(cmd[-1])["org/model"]
+        return b'{"org/model": {"weights":true,"files":true}}'
+
+    monkeypatch.setattr(models.subprocess, "check_output", observe)
+    site = dict(
+        model_mounts=meta["mounts"],
+        model_downloads=policy,
+        root=str(tmp_path),
+        nodes=["n"],
+    )
+    models.report_cache(site, "n")
+    assert models.cache_hints(site, "n")["org/model"]["weights"]
+
+
+def test_private_cache_cannot_replace_a_verified_input(private_hub):
+    meta, spec, policy, *_ = private_hub
+    meta["model_paths"]["draft"] = "/hub/models--org--model/snapshots/2"
+    meta["models"] = {"draft": "a" * 64}
+    with pytest.raises(ValueError, match="verified model"):
+        models.prepare_weights(meta, spec, policy)
+
+
+@pytest.mark.parametrize("unsafe", ["public", "link", "repository"])
+def test_private_cache_must_be_private_and_confined(private_hub, tmp_path, unsafe):
+    meta, spec, policy, primary, private, relative, calls = private_hub
+    if unsafe == "link":
+        private.symlink_to(primary)
+    else:
+        private.mkdir(mode=0o700)
+        if unsafe == "public":
+            private.chmod(0o755)
+        else:
+            (private / relative.parts[0]).symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="unsafe private|links outside"):
+        models.prepare_weights(meta, spec, policy)
+    assert calls == [("probe", primary / relative)]
+
+
+def test_worker_uses_prepared_mounts_only_for_the_measurement(
+    lab, tmp_path, monkeypatch
+):
+    _, settings, rev, *_ = lab
+    container_site(settings)
+    bundle = Path(settings["root"]) / "builds" / rev / "tiny" / "bundle.json"
+    primary = str(tmp_path / "primary")
+    private = str(tmp_path / "private" / "models--org--model")
+    root = "/hub/models--org--model"
+    paths = {"target/org/model": root + "/snapshots/" + "f" * 40}
+    bundle.write_text(json.dumps(read(bundle) | dict(model_paths=paths, models={})))
+    settings["model_mounts"] = {"/hub": primary}
+    intent = staged(lab)
+    site = Site(settings)
+    assert site.submit(intent)["state"] == "QUEUED"
+    seen = []
+
+    def capture(cmd, *args):
+        seen.append(cmd)
+        return 125
+
+    monkeypatch.setattr(worker, "prepare_weights", lambda *args: {root: private})
+    monkeypatch.setattr(worker, "collect", capture)
+    assert site.work(intent["attempt"])["state"] == "FAILED"
+    [command] = seen
+    assert f"{private}:{root}:ro" in command and f"{primary}:/hub:ro" not in command
+    assert settings["model_mounts"] == {"/hub": primary}
+
+
+@pytest.mark.parametrize(
+    "code,detail", [(1, "org/model$"), (4, "cache permissions"), (103, "Hub HTTP 403")]
+)
+def test_preparation_errors_only_report_safe_categories(
+    tmp_path, monkeypatch, code, detail
+):
+    def fail(cmd, **options):
+        return models.subprocess.CompletedProcess(cmd, code, stderr=b"secret")
+
+    monkeypatch.setattr(models.subprocess, "run", fail)
+    with pytest.raises(ValueError, match=detail) as error:
+        models.site_snapshot(
+            {"python": "/site/python"}, "org/model", tmp_path, Path("snapshot")
+        )
+    assert "secret" not in str(error.value)

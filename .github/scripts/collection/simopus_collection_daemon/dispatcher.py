@@ -66,6 +66,25 @@ def choose(nodes, demand, request, intent):
     return max(candidates, key=score, default=None)
 
 
+def queue_nodes(nodes, demand):
+    """Let Slurm wait for space on any enabled node that can hold this job."""
+    return [
+        node
+        for node, row in nodes.items()
+        if fits(
+            dict(
+                row,
+                available=True,
+                idle=True,
+                gpus=row["total_gpus"],
+                cpus=row["total_cpus"],
+                memory=row["total_memory"],
+            ),
+            demand,
+        )
+    ]
+
+
 class Dispatcher:
     def __init__(self, cfg, store, sites):
         self.cfg = cfg
@@ -90,7 +109,7 @@ class Dispatcher:
         return limit is not None and self.store.in_flight(site) >= limit
 
     def dispatch_site(self, site, pending, started):
-        """Query once per pass. Keep unplaced work unclaimed for the next pass."""
+        """Prefer immediate placement. Let a bounded Slurm queue see unmet demand."""
         held = [
             attempt
             for attempt in self.store.open_attempts()
@@ -129,11 +148,22 @@ class Dispatcher:
                     )
                     continue
                 node = choose(nodes, demand, request, intent)
-                if node is None:
+                if node is not None:
+                    intent["node"] = node
+                elif (
+                    report.get("queue")
+                    and not intent["node"]
+                    and not (intent.get("resources") or {}).get("reservation")
+                    and (pool := queue_nodes(nodes, demand))
+                ):
+                    # Otherwise a steady stream of smaller jobs can consume every
+                    # free GPU before an entire node shows up in a poll.
+                    intent["queue_nodes"] = pool
+                else:
                     continue
-                intent["node"] = node
                 started.append(self.store.create_attempt(task, intent))
-                reserve(nodes[node], demand)
+                if node is not None:
+                    reserve(nodes[node], demand)
             except Conflict:
                 continue
 

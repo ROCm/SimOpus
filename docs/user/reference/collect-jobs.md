@@ -271,7 +271,9 @@ The invocation records the resolved directory in `launch.checkpoint`.
   credentials, including the saved token file.
 - A path ending in `models--ORG--MODEL/snapshots/COMMIT` selects that cache
   and full Hub commit. The Collector checks `config.json` and the indexed
-  shards before fetching missing files. Mount the whole cache so links to
+  shards before fetching missing files. If the Hub reuses an empty cached
+  file, the Collector fetches that file again at the same revision.
+  Mount the whole cache so links to
   `blobs/` work. When no index is present, a numbered shard set must
   contain every part. A missing or empty custom directory receives a local
   copy. In a nonempty custom directory without complete weights, the

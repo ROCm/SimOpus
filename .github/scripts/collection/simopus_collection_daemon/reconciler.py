@@ -21,7 +21,7 @@ from .state import (
     matches,
     sealed_object,
 )
-from .store import Conflict, now
+from .store import Conflict, now, placement_excluded
 
 log = logging.getLogger("simopus_collection_daemon")
 SITE_ERRORS = (OSError, subprocess.SubprocessError)
@@ -115,11 +115,8 @@ class Reconciler:
         return self.withdraw(request, task, attempt)
 
     def held(self, attempt):
-        site, node = attempt["site"], attempt["node"]
-        return (
-            site in self.paused
-            or (site, node) in self.excluded
-            or (not node and any(alias == site for alias, _ in self.excluded))
+        return attempt["site"] in self.paused or placement_excluded(
+            attempt["intent"], self.excluded
         )
 
     def unwanted(self, request, task, attempt):

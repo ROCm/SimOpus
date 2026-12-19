@@ -7,6 +7,7 @@ import pytest
 from conftest import executable
 from perfctl import batch, models
 from perfctl.common import read
+from perfctl.site import Site
 from simopus_collection_daemon import client
 from simopus_collection_daemon.store import Conflict
 from test_daemon_faults import TINY, Slurm, as_operator, site_calls, task, unreachable
@@ -224,3 +225,115 @@ def test_host_capacity_uses_real_scheduler_reservations():
     assert demand == dict(
         gpus=1, cpus=8, memory=128 * 1024**2, partition="cpu", exclusive=False
     )
+
+
+def reservation(
+    cluster, *, available=False, state="ACTIVE", flags="SPEC_NODES", other="node2"
+):
+    start, _, queue, settings, _ = cluster
+    settings["reservation"] = "team"
+    executable(
+        queue.root / "scontrol",
+        f"""case "$*" in
+        "-o show node node1,node2")
+            echo '{node(1, gpus=0 if available else 8)}'
+            echo '{node(2, gpus=8)}' ;;
+        "-o show reservation team")
+            echo 'ReservationName=team State={state} Flags={flags} Nodes=node[1-2] NodeCnt=2' ;;
+        "show hostnames node[1-2]")
+            echo node1
+            echo {other} ;;
+        *) exit 1 ;;
+        esac""",
+    )
+    return start, queue, settings
+
+
+def test_busy_fixed_reservation_queues_once_without_cache_pin(cluster, monkeypatch):
+    start, queue, settings = reservation(cluster)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    daemon.round()
+    [submission] = queue.calls("sbatch")
+    assert "--reservation=team" in submission
+    assert "--nodelist" not in submission and "--exclude" not in submission
+    [attempt] = daemon.store.open_attempts()
+    assert attempt["intent"]["queue_nodes"] == ["node1", "node2"]
+    assert task(daemon)["status"] == "QUEUED"
+    monkeypatch.setenv("SLURMD_NODENAME", "node3")
+    with pytest.raises(ValueError, match="outside the approved"):
+        Site(settings).work(attempt["id"])
+    monkeypatch.setenv("SLURMD_NODENAME", "node1")
+    monkeypatch.setattr("perfctl.site.execute", lambda *args, **kwargs: args[3])
+    assert Site(settings).work(attempt["id"]) == attempt["intent"]
+
+
+@pytest.mark.parametrize(
+    "change", [dict(state="INACTIVE"), dict(flags="REPLACE"), dict(other="node3")]
+)
+def test_reservation_must_be_active_fixed_and_exact(cluster, change):
+    start, queue, _ = reservation(cluster, **change)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    assert not queue.calls("sbatch")
+    reservation(cluster, available=True, **change)
+    daemon.round()
+    assert "--nodelist=node1" in queue.calls("sbatch")[0]
+
+
+def test_queued_pool_honors_exclusions_before_send_and_after_restart(cluster):
+    start, queue, _ = reservation(cluster)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.plan()
+    [attempt] = daemon.dispatcher.step()
+    as_operator(daemon, "nodes", "test", "exclude", ["node2"])
+    with pytest.raises(Conflict, match="excluded"):
+        daemon.store.update_attempt(attempt, sending=True)
+    daemon.round()
+    assert not queue.calls("sbatch")
+    daemon.store.close()
+    daemon = start()
+    daemon.round()
+    [submission] = queue.calls("sbatch")
+    assert "--exclude=node2" in submission and "--nodelist" not in submission
+    daemon.handler.nodes("test", "exclude", ["node1"])
+    daemon.handler.submit(TINY | {"request": "r2"})
+    daemon.round()
+    assert task(daemon, "r2")["attempts"] == 0
+    assert not queue.calls("scancel")
+
+
+def test_busy_reservation_does_not_override_a_named_route(cluster):
+    start, queue, _ = reservation(cluster)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1", "node": "node2"})
+    daemon.round()
+    assert not queue.calls("sbatch")
+
+
+def test_queued_job_cannot_escape_the_verified_pool(cluster):
+    _, _, settings = reservation(cluster)
+    intent = dict(node="", attempt="a" * 32, spec={"gpus": 2}, queue_nodes=["node1"])
+    for change in (
+        dict(queue_nodes=[]),
+        dict(queue_nodes=["node3"]),
+        dict(node="node2"),
+        dict(resources={"reservation": "other"}),
+    ):
+        with pytest.raises(ValueError, match="invalid reservation placement"):
+            batch.batch_options(settings, intent | change)
+
+
+def test_reservation_is_rechecked_before_a_native_claim(cluster):
+    start, queue, settings = reservation(cluster)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.plan()
+    [attempt] = daemon.dispatcher.step()
+    reservation(cluster, other="node3")
+    with pytest.raises(ValueError, match="reservation no longer covers"):
+        Site(settings).submit(attempt["intent"])
+    assert not queue.calls("sbatch")

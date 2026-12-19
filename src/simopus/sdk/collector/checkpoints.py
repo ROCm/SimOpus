@@ -44,8 +44,9 @@ def has_weights(root: Path) -> bool:
     config = root / "config.json"
     if not config.is_file() or not config.stat().st_size:
         return False
-    if (root / "model.safetensors.index.json").is_file():
-        return not indexed_shards(root)[1]
+    index = root / "model.safetensors.index.json"
+    if index.is_file():
+        return index.stat().st_size > 0 and not indexed_shards(root)[1]
     # Concurrent snapshot clients can see the first shard before the index.
     # Count numbered parts even in a checkpoint published without an index.
     files = [p for p in root.glob("*.safetensors") if p.is_file() and p.stat().st_size]
@@ -59,6 +60,44 @@ def has_weights(root: Path) -> bool:
         len(found) == count and min(found) == 1 and max(found) == count
         for (_, count), found in parts.items()
     )
+
+
+def _cache_root(model: str, snapshot: Path) -> Path:
+    repo = snapshot.parent.parent
+    if (
+        snapshot.parent.name != "snapshots"
+        or repo.name != "models--" + model.replace("/", "--")
+        or not re.fullmatch("[a-f0-9]{40}", snapshot.name)
+    ):
+        raise ValueError(f"{model}: invalid Hub snapshot path {snapshot}")
+    return repo.parent
+
+
+def _repair_empty_files(model: str, snapshot: Path) -> None:
+    """The Hub treats even an empty file at a cached commit as a cache hit."""
+    cache = _cache_root(model, snapshot)
+
+    def repair(file: Path) -> None:
+        if file.is_file() and not file.stat().st_size:
+            from huggingface_hub import hf_hub_download
+
+            hf_hub_download(
+                repo_id=model,
+                filename=file.name,
+                revision=snapshot.name,
+                cache_dir=str(cache),
+                force_download=True,
+            )
+
+    repair(snapshot / "config.json")
+    index = snapshot / "model.safetensors.index.json"
+    repair(index)
+    if index.is_file():
+        for name in indexed_shards(snapshot)[1]:
+            repair(snapshot / name)
+    else:
+        for file in snapshot.glob("*.safetensors"):
+            repair(file)
 
 
 def ensure_weights(model: str, directory: Path | None) -> Path:
@@ -75,12 +114,8 @@ def ensure_weights(model: str, directory: Path | None) -> Path:
         if has_weights(directory):
             return directory
         if directory.parent.name == "snapshots":
-            repo = directory.parent.parent
-            if repo.name != "models--" + model.replace("/", "--") or not re.fullmatch(
-                "[a-f0-9]{40}", directory.name
-            ):
-                raise ValueError(f"{model}: invalid Hub snapshot path {directory}")
-            options = {"cache_dir": str(repo.parent), "revision": directory.name}
+            cache = _cache_root(model, directory)
+            options = {"cache_dir": str(cache), "revision": directory.name}
         elif not directory.exists() or not any(directory.iterdir()):
             options = {"local_dir": str(directory)}
         else:
@@ -102,6 +137,12 @@ def ensure_weights(model: str, directory: Path | None) -> Path:
             if isinstance(cached, str) and has_weights(Path(cached).parent):
                 return Path(cached).absolute().parent
         result = Path(snapshot_download(repo_id=model, **options)).absolute()
+        if (
+            "local_dir" not in options
+            and (directory is None or result.resolve() == directory.resolve())
+            and not has_weights(result)
+        ):
+            _repair_empty_files(model, result)
     except Exception as error:
         # Hub exceptions can include signed URLs. Do not put them in job output.
         raise ValueError(

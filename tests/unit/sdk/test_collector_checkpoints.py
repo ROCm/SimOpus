@@ -119,6 +119,46 @@ def test_partial_shards_before_the_index_is_available(tmp_path):
     assert has_weights(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "empty", ["config.json", "model.safetensors.index.json", "part-2.safetensors"]
+)
+def test_hub_cache_hit_on_empty_file_repairs_only_that_file(tmp_path, hub, empty):
+    calls, client = hub
+    root = snapshot(tmp_path)
+    root.mkdir(parents=True)
+    files = {
+        "config.json": b"{}",
+        "model.safetensors.index.json": json.dumps(
+            {"weight_map": {"a": "part-1.safetensors", "b": "part-2.safetensors"}}
+        ).encode(),
+        "part-1.safetensors": b"first",
+        "part-2.safetensors": b"second",
+    }
+    for name, data in files.items():
+        (root / name).write_bytes(b"" if name == empty else data)
+    (root / "unrelated.safetensors").touch()
+    client.snapshot_download = lambda **kwargs: str(root)
+
+    def fetch(**kwargs):
+        calls.append(kwargs)
+        (root / kwargs["filename"]).write_bytes(files[kwargs["filename"]])
+
+    client.hf_hub_download = fetch
+    assert not has_weights(root)
+    assert ensure_weights(MODEL, root) == root
+    assert has_weights(root)
+    assert (root / empty).read_bytes() == files[empty]
+    assert calls == [
+        dict(
+            repo_id=MODEL,
+            filename=empty,
+            revision=REVISION,
+            cache_dir=str(tmp_path),
+            force_download=True,
+        )
+    ]
+
+
 def test_failed_download_has_no_signed_url_or_token(hub):
     _, client = hub
 
