@@ -19,6 +19,10 @@
 name: Collect
 on:
   workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the uploaded PerfDB artifact
+        value: ${{ jobs.collect.outputs.artifact_id }}
     inputs:
       config:
         description: Collect job file in this repository
@@ -98,6 +102,8 @@ defaults:
 jobs:
   collect:
     runs-on: ${{ inputs.runner || 'collect' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     # The longest a job may run on a self-hosted runner.
     timeout-minutes: 7200
     env:

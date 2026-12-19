@@ -724,3 +724,38 @@ def test_preparation_errors_only_report_safe_categories(
             {"python": "/site/python"}, "org/model", tmp_path, Path("snapshot")
         )
     assert "secret" not in str(error.value)
+
+
+def test_cross_repository_hub_blobs_resolve_in_the_measurement(private_hub, tmp_path):
+    meta, spec, policy, _, private, relative, _ = private_hub
+    private.mkdir(mode=0o700)
+    shared = private / "blobs/ab/abcd"
+    shared.parent.mkdir(parents=True)
+    shared.write_bytes(b"fixture")
+    repo = private / relative.parts[0]
+    (repo / "blobs").mkdir(parents=True)
+    (repo / "blobs/abcd").symlink_to("../../blobs/ab/abcd")
+    mounts = models.prepare_weights(meta, spec, policy)
+    (private / relative / "config.json").symlink_to("../../blobs/abcd")
+    command, _ = worker.command(
+        tmp_path, tmp_path / "work", dict(meta, mounts=mounts, image="fixture"), ["-m"]
+    )
+    # Reproduce the two read-only directory mounts in an empty container tree.
+    view = tmp_path / "view"
+    for flag, bind in zip(command, command[1:]):
+        if flag == "-v":
+            source, dest, mode = bind.split(":")
+            if dest.startswith("/hub/"):
+                assert mode == "ro"
+                shutil.copytree(source, view / dest.lstrip("/"), symlinks=True)
+    assert (view / "hub" / relative / "config.json").read_bytes() == b"fixture"
+    assert not (view / "hub/.locks").exists()
+
+
+def test_private_blob_store_cannot_point_outside_the_cache(private_hub):
+    meta, spec, policy, primary, private, relative, calls = private_hub
+    private.mkdir(mode=0o700)
+    (private / "blobs").symlink_to(primary)
+    with pytest.raises(ValueError, match="unsafe private"):
+        models.prepare_weights(meta, spec, policy)
+    assert calls == [("probe", primary / relative)]

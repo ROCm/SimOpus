@@ -1,5 +1,5 @@
 name: Validate Dashboard on the collection runner
-run-name: Validate Dashboard · all · 7051830
+run-name: Validate Dashboard · all · 4835c24
 on:
   push:
     branches: [ci/dashboard-collection-live]
@@ -9,5 +9,3 @@ permissions:
 jobs:
   dashboard:
     uses: ./.github/workflows/collect-dashboard.yml
-    with:
-      config: all

@@ -6,11 +6,16 @@ their collections cover and what a prediction from a PerfDB collected on a host 
 
 [Run a collection](standard-collection.md) has the commands of a collection.
 
-In GitHub Actions, [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
-offers one job per file in [the Dashboard job directory](../../../.github/config/collector/).
-Choose a single job or `all` to run the five model jobs and the three Flash jobs.
-Each job publishes its own PerfDB and manifest. The manifest identifies the revision
-and input file used to build its plan.
+In GitHub Actions, run [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
+to start the five model workflows and the three Flash workflows in parallel.
+For one [Dashboard job](../../../.github/config/collector/), start its
+**Collect Dashboard · …** workflow directly. Each publishes its own PerfDB
+and manifest identifying the revision and input file used to build its plan.
+
+When all eight succeed, download `perfdb-dashboard-<run_id>-<run_attempt>`
+from **Artifacts** on the **Collect Dashboard** run page. It contains the
+combined `perfdb.sqlite` and a `manifest.json` mapping each original run ID
+to its ID in the combined file. The original artifacts stay on the same page.
 
 The Flash jobs in that directory specify their own grids. TP2 requests 436 prefill
 and 235 decode points, TP4 requests 406 prefill and 192 decode points, and

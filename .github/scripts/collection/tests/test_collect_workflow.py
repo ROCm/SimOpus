@@ -22,8 +22,6 @@ DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
 JOBS = Path(".github/scripts/collection/jobs")
 CALLERS = {
     WORKFLOW.with_name("collect-gemm.yml"): JOBS / "gemm.yaml",
-    WORKFLOW.with_name("collect-deepseek-v41-flash.yml"): JOBS
-    / "deepseek-v41-flash.yaml",
 }
 # Each input that only a Collection Daemon reads, and the variable that carries it.
 HINTS = {
@@ -654,7 +652,7 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     assert {
         ".github/scripts/collection/**",
         str(WORKFLOW),
-        str(DASHBOARD),
+        ".github/workflows/collect-dashboard*.yml",
         ".github/config/collector/**",
         str(SITES),
         str(CANCEL),
@@ -679,25 +677,74 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     )
 
 
-def test_dashboard_form_and_matrix_match_the_collection_directory():
-    import json
-
+def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     import yaml
 
-    workflow = yaml.load(DASHBOARD.read_text(), Loader=yaml.BaseLoader)
-    form = workflow["on"]["workflow_dispatch"]["inputs"]["config"]
-    files = sorted(p.stem for p in Path(".github/config/collector").glob("*.yaml"))
-    assert form["type"] == "choice" and form["default"] in files
-    assert sorted(form["options"]) == sorted(["all", *files])
+    def load(path):
+        return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+
+    files = sorted(Path(".github/config/collector").glob("*.yaml"))
+    workflow = load(DASHBOARD)
+    assert workflow["on"] == {"workflow_call": "", "workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
-    job = workflow["jobs"]["collect"]
-    assert job["strategy"]["fail-fast"] == "false"
-    expression = job["strategy"]["matrix"]["config"]
-    assert "inputs.config == 'all'" in expression
-    assert sorted(json.loads(expression.split("'")[3])) == files
-    assert "format('[{0}]', toJSON(inputs.config))" in expression
-    assert job["uses"] == f"./{WORKFLOW}"
-    assert job["with"] == {
-        "config": ".github/config/collector/${{ matrix.config }}.yaml",
-        "site": "cluster",
-    }
+    jobs = workflow["jobs"]
+    merge = jobs.pop("merge")
+    assert len(jobs) == len(files) == 8
+    assert sorted(merge["needs"]) == sorted(jobs)
+    assert merge["runs-on"] == "collect"
+    assert "if" not in merge and "continue-on-error" not in merge
+    assert sorted(j["name"] for j in jobs.values()) == sorted(p.stem for p in files)
+    assert sorted(DASHBOARD.parent.glob("collect-dashboard-*.yml")) == [
+        DASHBOARD.with_name(f"collect-dashboard-{p.stem}.yml") for p in files
+    ]
+    output = "${{ jobs.collect.outputs.artifact_id }}"
+    shared = load(WORKFLOW)
+    assert shared["on"]["workflow_call"]["outputs"]["artifact_id"]["value"] == output
+    assert shared["jobs"]["collect"]["outputs"]["artifact_id"] == (
+        "${{ steps.upload.outputs.artifact-id }}"
+    )
+    for job in jobs.values():
+        path = DASHBOARD.with_name(f"collect-dashboard-{job['name']}.yml")
+        assert job == {"name": job["name"], "uses": f"./{path}"}
+        child = load(path)
+        assert child["permissions"] == workflow["permissions"]
+        assert child["on"]["workflow_dispatch"] == ""
+        call = child["on"]["workflow_call"]
+        assert call["outputs"]["artifact_id"]["value"] == output
+        assert child["jobs"] == {
+            "collect": {
+                "uses": f"./{WORKFLOW}",
+                "with": {
+                    "config": f".github/config/collector/{job['name']}.yaml",
+                    "site": "cluster",
+                },
+            }
+        }
+
+    checkout, work, download, combine, upload, summary = merge["steps"]
+    for step in (checkout, download, upload):
+        assert re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", step["uses"])
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["persist-credentials"] == "false"
+    assert "mktemp -d" in work["run"]
+    assert download["uses"].startswith("actions/download-artifact@")
+    options = download["with"]
+    assert (
+        options["merge-multiple"] == "false" and options["digest-mismatch"] == "error"
+    )
+    assert options["path"] == "${{ steps.work.outputs.dir }}/inputs"
+    assert sorted(options["artifact-ids"].split(", ")) == sorted(
+        "${{ needs." + key + ".outputs.artifact_id }}" for key in jobs
+    )
+    assert "merge_dashboard.py" in combine["run"]
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert (
+        upload["with"]["name"]
+        == "perfdb-dashboard-${{ github.run_id }}-${{ github.run_attempt }}"
+    )
+    assert upload["with"]["path"].splitlines() == [
+        "${{ steps.work.outputs.dir }}/result/perfdb.sqlite",
+        "${{ steps.work.outputs.dir }}/result/manifest.json",
+    ]
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert "${{ steps.upload.outputs.artifact-url }}" in summary["env"].values()

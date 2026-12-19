@@ -222,7 +222,9 @@ node-local directory under an existing private parent. The worker checks the
 shared snapshot first. Only a missing trained checkpoint needs the private
 directory, which the worker creates with mode 0700. Concurrent shards share
 one download per repository. The worker mounts that repository read-only at
-its original container path, including the blobs that snapshot links name.
+its original container path. When the Hub stores blobs across repositories,
+the worker also mounts the cache's sibling `blobs` directory read-only so
+that both steps of each relative link resolve inside the container.
 Both caches contribute to the scheduler's hints.
 
 ### Direct sites
@@ -516,10 +518,19 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 
 ## Workflows and environment
 
-`collect-dashboard.yml` offers the jobs in `.github/config/collector` as
-a choice under **Collect Dashboard**. Select a job or `all`. Each job calls
-`collect.yml` on a `collect` runner and requests the `cluster` site. Each
-successful job uploads its own artifact. A failed job leaves the rest running.
+Each `collect-dashboard-<job>.yml` workflow runs one file from
+`.github/config/collector`. Start it directly or run **Collect Dashboard**
+(`collect-dashboard.yml`) to call all eight in parallel. Each calls
+`collect.yml` on a `collect` runner, requests the `cluster` site and returns
+the ID of its own artifact. A failed job leaves the others running.
+
+After all eight jobs succeed, the parent downloads those exact artifacts
+into separate directories on a `collect` runner. It checks their workflow
+run, source revision, configuration and file digests, then merges every
+listed PerfDB, including any separate task files. The parent uploads
+`perfdb-dashboard-<run_id>-<run_attempt>` with `perfdb.sqlite` and a
+`manifest.json` that maps each input file's run IDs to the merged run IDs.
+The eight original artifacts remain available even if the merge fails.
 
 The Flash `server_prompt` job reads just `config.json`, `tokenizer.json`
 and `tokenizer_config.json` at `/models/DeepSeek-V4.1-Flash`. Mount those
@@ -545,14 +556,9 @@ SimOpus depends on. With a daemon it needs no GPU and no framework.
 `collect-cancel.yml` cancels a request or a named task and attempt. Both
 invoke the installed client.
 
-`collect-gemm.yml` and `collect-deepseek-v41-flash.yml` each call
-`collect.yml` once and pass it nothing but a job file of `jobs/`. A job
-file says what to collect and nothing else. Into which tasks the job is
-divided, and which site measures them with which framework and image, is
-the daemon's decision. The job of the model names the checkpoint as the
-collecting machine shows it, a snapshot below `/models/hub`. Mount the
-root of the Hugging Face cache that holds the snapshot there, with
-`model_mounts` where a daemon collects.
+`collect-gemm.yml` calls `collect.yml` once with `jobs/gemm.yaml`. The
+daemon decides how to divide the job into tasks and which site, framework
+and image to use.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
@@ -570,7 +576,7 @@ workflows, and restrict access to all of them.
 | `SIMOPUS_COLLECTION_RETRIES` | Daemon default | Automatic retries of a `collector-run` request |
 | `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |
 | `SIMOPUS_COLLECTION_IN_CONFIG`, `SIMOPUS_COLLECTION_IN_PLAN`, `SIMOPUS_COLLECTION_IN_RUNNER` | Set by `collect.yml` | Inputs of the workflow for its shell steps |
-| `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by `collect.yml` | PerfDB directory, artifact name and artifact link of a job |
+| `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by the collection workflows | Result directory, artifact name and artifact link of a collection or Dashboard merge |
 | `SIMOPUS_COLLECTION_OPERATION`, `SIMOPUS_COLLECTION_TO` | Set by `collect-sites.yml` | Operation and target site. The site itself is in `SIMOPUS_COLLECTION_SITE` |
 | `SIMOPUS_COLLECTION_REQUEST`, `SIMOPUS_COLLECTION_TASK`, `SIMOPUS_COLLECTION_ATTEMPT` | Set by `collect-cancel.yml` | What to cancel |
 | `SIMOPUS_COLLECTION_DEVICES` | Empty | Comma-separated device paths set by the launcher for Slurm |
