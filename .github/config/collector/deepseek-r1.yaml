@@ -1,0 +1,44 @@
+schema_version: 3
+description: >-
+  Dashboard r1-fp8-short-simopus. DeepSeek-R1 FP8 uses separate prefill and
+  decode workers at TP4/EP2. Prefill includes the single request and the
+  batches that the fitted time to first token prices within a 16384-token chunk.
+parallel_workers: 4
+collect:
+  prefill_512:
+    model: deepseek-ai/DeepSeek-R1
+    grid:
+      batch_size: [1, 4, 8, 16, 32]
+      prefill_extend_len: [512]
+      tp_size: [4]
+      moe_ep_size: [2]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_1024:
+    model: deepseek-ai/DeepSeek-R1
+    grid:
+      batch_size: [1, 4, 8, 16]
+      prefill_extend_len: [1024]
+      tp_size: [4]
+      moe_ep_size: [2]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  prefill_2048:
+    model: deepseek-ai/DeepSeek-R1
+    grid:
+      batch_size: [1, 4, 8]
+      prefill_extend_len: [2048]
+      tp_size: [4]
+      moe_ep_size: [2]
+      prefill_exec_mode: [eager]
+      kv_cache_dtype: [fp8]
+  decode:
+    model: deepseek-ai/DeepSeek-R1
+    grid:
+      batch_size: [1, 4, 8, 16, 32, 64]
+      # Prefill emits the first token. Decode runs from ISL through ISL + OSL - 2.
+      decode_prefix_len: [512, 1022, 1024, 1534, 2046, 2048, 3070]
+      tp_size: [4]
+      moe_ep_size: [2]
+      decode_exec_mode: [cuda_graph]
+      kv_cache_dtype: [fp8]

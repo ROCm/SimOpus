@@ -412,6 +412,8 @@ def generate_collect_plan(
     length is derived. Measured requirements include branches of each explicitly
     selected exec_mode.
     Omitting exec_mode preserves the model's existing serving defaults.
+    A DSpark decode grid can select one or both target graphs at each G with
+    ``target_attention_variant``. Omit it to derive the graph from each prefix.
 
     With its prefill phase, a family whose server-side prompt handling is collected
     (``get_prompt_scan_points``) also gets the ``server_prompt`` shapes of those
@@ -575,13 +577,20 @@ def generate_collect_plan(
             explicit_grids[entry.model] = {
                 key: list(values) for key, values in grid.items()
             }
-        for phase, nodes in (
-            ("prefill", op_graph.prefill),
-            ("decode", op_graph.decode),
+        phase_nodes = {"prefill": op_graph.prefill, "decode": op_graph.decode}
+        scan_vars = {
+            phase: _phase_scan_vars(phase_nodes[phase], grid) for phase in phases
+        }
+        if (
+            "target_attention_variant" in authored_axes
+            and "target_attention_variant" not in scan_vars.get("decode", ())
         ):
+            raise ValueError(
+                f"{entry.model}: target_attention_variant applies only to DSpark decode"
+            )
+        for phase, nodes in phase_nodes.items():
             if phase not in phases:
                 continue
-            scan_vars = _phase_scan_vars(nodes, grid)
             missing = _missing_axes(nodes, grid) if explicit_grid else []
             if missing:
                 raise ValueError(
@@ -590,7 +599,7 @@ def generate_collect_plan(
                 )
             points: Iterable[Mapping[str, Any]] = (
                 not explicit_grid and get_worker_scan_points(entry.family, phase)
-            ) or _iter_points(grid, scan_vars)
+            ) or _iter_points(grid, scan_vars[phase])
             if (
                 not explicit_grid
                 and nodes is op_graph.prefill
@@ -631,7 +640,7 @@ def generate_collect_plan(
         if prompts and "prefill" in phases:
             if explicit_grid:
                 # A grid names its prompts with its prefill points.
-                prompts = _iter_points(grid, _phase_scan_vars(op_graph.prefill, grid))
+                prompts = _iter_points(grid, scan_vars["prefill"])
             for point in prompts:
                 # B prompts of S tokens each, however they reach the server.
                 env = bind_runtime_point(desc, point)
