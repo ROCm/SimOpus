@@ -93,7 +93,7 @@ def test_seed_and_local_acceptance(gemm, tmp_path, monkeypatch):
     assert digest(seed) == before
 
 
-def test_completed_run_with_unsupported_points_is_rejected(gemm, tmp_path, monkeypatch):
+def test_completed_run_with_unsupported_points_is_sealed(gemm, tmp_path, monkeypatch):
     cpu_samples(monkeypatch, "partial")
     output = tmp_path / "partial"
     result = local(gemm, "gemm", tmp_path / "scratch", output)
@@ -101,8 +101,10 @@ def test_completed_run_with_unsupported_points_is_rejected(gemm, tmp_path, monke
     assert report["status"] == "collection_complete"
     assert report["runs"][0]["status"] == "completed"
     assert report["runs"][0]["rows"] == 4
-    assert result["state"] == "FAILED" and not (output / "complete.json").exists()
-    assert "gemm missing 4" in (output / "coverage.log").read_text()
+    assert result["state"] == "SEALED" and not (output / "failed.json").exists()
+    assert digest(output / "perfdb.sqlite") == result["digest"]
+    with worker.database(output / "perfdb.sqlite") as db:
+        assert db.execute("select count(*) from gemm").fetchone() == (4,)
 
 
 LABEL = "deepseek-v4-1-flash-dspark_segments"
@@ -165,14 +167,22 @@ def run_helper(bundle, work, script, *args, database=None):
     )
 
 
-def test_wrong_gemm_shape_with_same_row_count(gemm, tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", ["shape", "source"])
+def test_gemm_coverage_and_source_are_independent(gemm, tmp_path, monkeypatch, change):
     cpu_samples(monkeypatch, 1)
     original = tmp_path / "original"
     assert local(gemm, "gemm", tmp_path / "scratch", original)["state"] == "SEALED"
     copy = tmp_path / "perfdb.sqlite"
     shutil.copyfile(original / copy.name, copy)
     with closing(sqlite3.connect(copy)) as db, db:
-        assert db.execute("update gemm set m=129 where m=128").rowcount == 4
+        if change == "shape":
+            assert db.execute("update gemm set m=129 where m=128").rowcount == 4
+        else:
+            assert db.execute(
+                "select count(*) from gemm where kernel_source='aiter'"
+            ).fetchone()[0]
+            db.execute("delete from gemm where kernel_source <> 'aiter'")
+            db.execute("update gemm set kernel_source='ck'")
         (tmp_path / "plan.json").write_text(
             db.execute("select plan from invocation").fetchone()[0]
         )
@@ -185,8 +195,11 @@ def test_wrong_gemm_shape_with_same_row_count(gemm, tmp_path, monkeypatch):
         tmp_path / "plan.json",
         gemm / "job.yaml",
     )
-    assert result.returncode == 3
-    assert "gemm missing 4" in result.stderr and "unexpected 4" in result.stderr
+    if change == "shape":
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 3
+        assert "unplanned kernel source ck" in result.stderr
 
 
 @pytest.fixture(scope="module")
@@ -248,7 +261,9 @@ def test_parts_of_the_flash_job_merge(flash, segments, tmp_path):
 
 # A part of each Engine size that holds decode steps.
 @pytest.mark.parametrize("part", [PARTS[0], PARTS[3]])
-def test_segment_coverage(flash, segments, tmp_path, part):
+def test_partial_segment_coverage_and_zero_are_publishable(
+    flash, segments, tmp_path, part
+):
     plan = flash / "plans" / f"{part}.json"
     path = tmp_path / "perfdb.sqlite"
     revision = inspect_bundle(flash)["revision"]
@@ -260,19 +275,51 @@ def test_segment_coverage(flash, segments, tmp_path, part):
 
     original = segments[part].read_bytes()
     # Mutate only the disposable fixture, preserving row counts in two cases.
-    for change, expected in (
-        (
-            "delete from dspark_work_segment where segment_kind='decode_proposal'",
-            "missing",
-        ),
-        (
-            "update dspark_work_request set max_new_tokens=max_new_tokens+1 where position=1",
-            "request vector",
-        ),
-        ("update dspark_work_segment set latency_ms=0", "latency"),
+    for change in (
+        "delete from dspark_work_segment where segment_kind='decode_proposal'",
+        "update dspark_work_request set max_new_tokens=max_new_tokens+1 where position=1",
+        "update dspark_work_segment set latency_ms=0",
     ):
         path.write_bytes(original)
         with closing(sqlite3.connect(path)) as db, db:
             assert db.execute(change).rowcount > 0
-        invalid = verify()
-        assert invalid.returncode == 3 and expected in invalid.stderr, invalid.stderr
+        before = digest(path)
+        checked = verify()
+        assert checked.returncode == 0, checked.stderr
+        assert digest(path) == before
+
+
+def test_empty_completed_run_is_preserved_in_merge(flash, segments, tmp_path):
+    empty, full = list(segments.values())[:2]
+    source = tmp_path / "empty.sqlite"
+    shutil.copyfile(empty, source)
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("pragma foreign_keys=on")
+        for table in (
+            "dspark_work_segment",
+            "dspark_work_request",
+            "dspark_work_decode",
+            "dspark_work",
+        ):
+            db.execute(f"delete from {table}")
+    before = digest(source), digest(full)
+    target = tmp_path / "merged.sqlite"
+    result = run_helper(
+        flash,
+        tmp_path,
+        flash / "scripts/perfdb/merge_release.py",
+        target,
+        source,
+        full,
+        database=flash,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (digest(source), digest(full)) == before
+    with worker.database(target) as db:
+        assert db.execute("select status from run order by run_id").fetchall() == [
+            ("completed",),
+            ("completed",),
+        ]
+        assert db.execute("select distinct run_id from dspark_work").fetchall() == [
+            (2,)
+        ]

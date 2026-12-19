@@ -207,7 +207,7 @@ def test_collect_workflow_delegates_placement_to_the_command():
     job = COLLECT.jobs["collect"]
     # Any runner with the label collects, whatever serves it.
     assert job["runs-on"] == "${{ inputs.runner || 'collect' }}"
-    assert not re.search(r"\bif:|needs:|container:|services:", COLLECT.body)
+    assert {"if", "needs", "container", "services"}.isdisjoint(job)
     # The Daemon's client is the command's business, never the workflow's.
     code = "".join(map(script, COLLECT.steps("collect", runs=True)))
     assert "simopus-collection-daemon" not in code
@@ -264,11 +264,22 @@ def test_collect_workflow_keeps_values_out_of_scripts_and_pins_actions():
         "\n          persist-credentials: false"
         "\n          lfs: false"
     )
-    assert check["id"] == "result" and upload["id"] == "upload"
+    assert check["id"] == "result" and collect["id"] == "collect"
+    assert upload["id"] == "upload"
+    assert upload["if"] == (
+        "${{ !cancelled() && (steps.collect.outcome == 'success' || "
+        "steps.collect.outcome == 'failure') }}"
+    )
+    assert (
+        summary["if"]
+        == "${{ !cancelled() && steps.upload.outputs.artifact-url != '' }}"
+    )
     assert upload["uses"].startswith("actions/upload-artifact@")
     upload = mapping(upload["with"], 10)
     assert upload["name"] == "${{ steps.result.outputs.artifact }}"
-    assert upload["if-no-files-found"] == "error"
+    assert upload["if-no-files-found"] == (
+        "${{ steps.collect.outcome == 'failure' && 'ignore' || 'error' }}"
+    )
     # Only the result leaves the runner, never the caches beside it.
     assert [line.strip() for line in upload["path"].splitlines()[1:]] == [
         "${{ steps.result.outputs.dir }}/" + name

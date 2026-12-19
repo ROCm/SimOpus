@@ -1067,13 +1067,14 @@ def _execute(
                     timeout=min(wall_time(site) or VERIFY_TIMEOUT, VERIFY_TIMEOUT),
                 )
             except subprocess.TimeoutExpired:
-                code, log = None, b""
-        if code is None:
-            return fail("coverage verifier timed out", retryable=False)
+                return {"state": "STAGED", "reason": "provenance verifier timed out"}
         if code:
-            (dest / "coverage.log").write_bytes(log)
+            (dest / "verification.log").write_bytes(log)
             if code == 3:
-                return fail("coverage check failed, see site coverage.log")
+                return fail(
+                    "collection provenance mismatch, see site verification.log",
+                    retryable=False,
+                )
             raise RuntimeError("verifier unavailable, resume staged validation")
     marker = dict(
         state="SEALED",

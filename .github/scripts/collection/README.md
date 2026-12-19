@@ -371,11 +371,15 @@ says what it holds: `02-2gpu-1of4-deepseek-v4-1-flash-dspark_segments` is
 the third task of its job, the first of four that share the work of two
 GPUs.
 
-The division is checked against the whole: the tasks together list and
-measure exactly what the input does, each under the same launch apart
-from the size of its Engine. An input that fails the check is one task.
-An input that is one task is measured as it was submitted. The daemon
-merges the PerfDBs of all tasks into the one it delivers. Set
+The division is checked against the whole plan. The tasks together list
+the input's full grid, each under the same launch apart from the size of
+its Engine. An input that fails the check is one task. An input that is
+one task is measured as it was submitted. A task whose invocation completes
+is sealed once its provenance and database integrity are verified. A task
+may record only some points or no rows, for example when its stack cannot
+execute its inputs. Its database is still delivered with the other tasks'
+PerfDBs. Coverage and timing warnings leave the task status and retry budget
+alone. Set
 `max_in_flight` of a site entry to bound how many attempts the site holds
 at a time.
 
@@ -482,7 +486,9 @@ any site measures. The last line of standard output is one JSON object
 with `status`, `request`, `files` and, for one PerfDB, `database`. The
 request is then recorded as delivered to that directory. Saving the
 result from there, for example as a workflow artifact, is the caller's
-step. The daemon keeps a delivered result until `retention_days` have
+step. The standalone workflow also uploads a local PerfDB when its collection
+step fails after writing it. The workflow retains the failed step status.
+The daemon keeps a delivered result until `retention_days` have
 passed, or for good without that setting, so the same command can fetch
 it again after a failed upload.
 

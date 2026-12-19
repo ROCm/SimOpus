@@ -254,8 +254,10 @@ Keep the printed run IDs and start times: a recipe names a run by the minute it
 started (`collected_at`). `run`, `invocation`,
 `run_worker`, `run_gpu_check` and `collection_<row>` hold the stored facts;
 `open_runs` reads selected completed runs. Each Collection defines its statistic.
-Check row counts and logs: an unsupported point may be skipped without failing
-the run. GPU checks record observations and do not stop work on a busy GPU.
+Check row counts and logs. A completed run can hold fewer rows than its plan
+describes when the stack could not execute some inputs. Timing warnings describe
+the rows the run stored. GPU checks record observations and do not stop work
+on a busy GPU.
 
 The [inspection procedure](../../../docs/user/collector-guide.md#what-a-run-stores)
 and [runbook](../../../docs/developer/runbooks/standard-collection.md) own queries,

@@ -63,13 +63,12 @@ points at TP2 and of 574 of its 614 at TP4, and hold 617 and
 573 works. Other runs of that release hold the 128 prompts
 ([prompts before the scheduler](../architecture/collector-v41.md#prompts-before-the-scheduler)).
 
-A pass over the works of a part stores no row of a phase of a run point whose forwards fail the
-[checks of the Collection](../architecture/collector-v41.md#checks-of-a-run-point): its
-reduction refuses that phase. It stores no row either of a run point whose requests the
-Engine of the host cannot hold, which is not run. Its run completes all the same, and
-says so for each such point. On MI350X the pass at
-TP4 stored 609 of its 614 run points and the pass at TP2 658 of 687, 10 of the others
-being more than the Engine of two MI350X holds.
+The [DSpark timing diagnostics](../architecture/collector-v41.md#checks-of-a-run-point)
+explain variation in the recorded results. When the Engine cannot hold a
+point's requests, the run logs that the point was skipped and the PerfDB
+retains the measured points of that run. Earlier collection passes on MI350X
+stored 609 of 614 TP4 points and 658 of 687 TP2 points under the former timing
+thresholds. Ten of the other TP2 points exceeded the Engine's capacity.
 
 The runs of a collection are those of the GPU of the host and of the SGLang release of the image. An
 official recipe names the GPU and the release of the collections it reads: to predict a

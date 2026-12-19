@@ -53,7 +53,7 @@ def test_offline_command_caps_reply_and_keeps_only_the_error_tail(monkeypatch):
     assert len(str(error.value)) < 900
 
 
-def test_verifier_times_out_and_caps_coverage_log(lab, monkeypatch):
+def test_verifier_timeout_keeps_staged_bytes_and_mismatch_caps_log(lab, monkeypatch):
     from conftest import staged
     from perfctl.site import Site
 
@@ -75,13 +75,17 @@ def test_verifier_times_out_and_caps_coverage_log(lab, monkeypatch):
         intent = staged(lab, attempt=key * 32)
         gate.submit(intent)
         result = gate.work(intent["attempt"])
-        assert result["state"] == "FAILED"
+        folder = gate.folder(intent["attempt"])
         if key == "a":
-            assert not result["retryable"] and "timed out" in result["reason"]
+            assert result == {
+                "state": "STAGED",
+                "reason": "provenance verifier timed out",
+            }
+            assert (folder / "perfdb.sqlite").is_file()
+            assert not (folder / "failed.json").exists()
         else:
-            assert (
-                gate.folder(intent["attempt"]) / "coverage.log"
-            ).read_bytes() == b"x" * 37 + b"end"
+            assert result["state"] == "FAILED" and not result["retryable"]
+            assert (folder / "verification.log").read_bytes() == b"x" * 37 + b"end"
 
 
 @pytest.mark.parametrize("oversized_line", [False, True])

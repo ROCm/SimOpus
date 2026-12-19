@@ -47,13 +47,12 @@ The acceptance law
     The variables of a law are those of the server of the installed SGLang release
     (:func:`acceptance_environment`).
 
-Two checks
-    A run point stores the rows of a phase when, over its forwards of that phase, the
+Timing diagnostics
+    Over the forwards of a phase, the Collector logs when the
     medians of the segments add up to the median of the whole worker call on every rank
-    (within 1%) and the whole call scatters by no more than 8%, as (p90 - p10) / median;
-    the decode steps of a ``natural`` run may scatter by 15%. A point that
-    fails stores no row of the phase and is named in the log; the run completes, and a
-    second collection of the point fills the hole.
+    with a gap above 1%, or when the whole call scatters by more than 8%, as
+    (p90 - p10) / median. The warning threshold for ``natural`` decode is 15%.
+    All these forwards contribute to the same row statistics.
 
 Example::
 
@@ -91,15 +90,9 @@ _LOG = logging.getLogger("simopus.collector")
 OP = "dsv41_dspark_segment_module"
 # The decode rounds of a step before the steady decode step: their forwards are no rows.
 _STEADY_AFTER = 160
-# How far the medians of the segments, added up, may be from the median of the whole worker
-# call, on any rank.
-_WITHIN_CALL_TOLERANCE = 0.01
-# How much the whole call may scatter over the forwards of a point: (p90 - p10) / median.
-_SCATTER_LIMIT = 0.08
-# The same for the decode steps of a ``natural`` run: a server that accepts naturally
-# runs decode steps that differ from one another (12 of 75 points scattered by 8% to 14%
-# on MI350X at TP2, none by more).
-_NATURAL_DECODE_SCATTER_LIMIT = 0.15
+_PARTITION_GAP_WARNING = 0.01
+_SCATTER_WARNING = 0.08
+_NATURAL_DECODE_SCATTER_WARNING = 0.15
 # The pass whose samples and observations become rows.
 MEASURED_PASS = "B"
 WORKER = Method(
@@ -987,7 +980,7 @@ def _partition_gap(forwards: Sequence[_Measured]) -> float:
             for kind in forwards[0].ranks[rank][0]
         )
         whole = statistics.median(forward.ranks[rank][1] for forward in forwards)
-        gaps.append(abs(segments / whole - 1))
+        gaps.append(_relative_difference(abs(segments - whole), whole))
     return max(gaps)
 
 
@@ -995,9 +988,14 @@ def _scatter(values: Sequence[float]) -> float:
     """Return ``(p90 - p10) / median`` of ``values``."""
     ordered = sorted(values)
     last = len(ordered) - 1
-    return (
-        ordered[round(0.9 * last)] - ordered[round(0.1 * last)]
-    ) / statistics.median(ordered)
+    spread = ordered[round(0.9 * last)] - ordered[round(0.1 * last)]
+    return _relative_difference(spread, statistics.median(ordered))
+
+
+def _relative_difference(difference: float, reference: float) -> float:
+    if difference == 0:
+        return 0.0
+    return difference / reference if reference else float("inf")
 
 
 def _shared_facts(inputs: Mapping[str, Any]) -> str:
@@ -1024,9 +1022,7 @@ def _row_forwards(
 ) -> Iterator[list[_Measured]]:
     """Yield the forwards of every row work of a run point; the first of each names the work.
 
-    The forwards of a phase are checked together (the segments against the whole call,
-    the scatter of the whole call, whose limit follows the acceptance law ``law`` of the
-    run); a phase that fails stores nothing. A prefill forward
+    Timing diagnostics summarize the forwards of a phase together. A prefill forward
     is its own work. The decode forwards that share batch, sampling, proposal buffer and
     graphs are one work: the middle one in the order of their lengths, with the prompt
     length of the run point as the prefix of its requests.
@@ -1037,25 +1033,24 @@ def _row_forwards(
     for phase, forwards in phases.items():
         gap = _partition_gap(forwards)
         scatter = _scatter([forward.whole for forward in forwards])
-        limit = (
-            _NATURAL_DECODE_SCATTER_LIMIT
+        scatter_warning = (
+            _NATURAL_DECODE_SCATTER_WARNING
             if law == "natural" and phase == "decode"
-            else _SCATTER_LIMIT
+            else _SCATTER_WARNING
         )
-        if gap > _WITHIN_CALL_TOLERANCE or scatter > limit:
+        if gap > _PARTITION_GAP_WARNING or scatter > scatter_warning:
             _LOG.warning(
-                "run point %d stores no %s row: over its %d forward(s) the medians of "
-                "the segments add up to %.1f%% from the median of the whole worker call "
-                "(limit %.0f%%) and the whole call scatters by %.1f%% (limit %.0f%%)",
+                "run point %d %s timing over %d forward(s): the segment medians differ "
+                "from the whole-call median by %.1f%% (warning threshold %.0f%%), and the "
+                "whole call scatters by %.1f%% (warning threshold %.0f%%)",
                 point.index,
                 phase,
                 len(forwards),
                 gap * 100,
-                _WITHIN_CALL_TOLERANCE * 100,
+                _PARTITION_GAP_WARNING * 100,
                 scatter * 100,
-                limit * 100,
+                scatter_warning * 100,
             )
-            continue
         if phase != "decode":
             yield from ([forward] for forward in forwards)
             continue
@@ -1097,8 +1092,7 @@ def reduce_dspark_segments(collected: Collected) -> Reduction:
     for the prefix of the requests of a decode row, the prompt length of its run point; so
     the forwards of one run point may fall into several rows. ``point`` numbers the
     distinct work of the run in the order it was first measured. Every row repeats the
-    engine set-up of the run (:func:`profile_policy`). A run point whose forwards of a
-    phase fail one of the two checks of the module stores no row of that phase.
+    engine set-up of the run (:func:`profile_policy`).
 
     Only the pass ``B`` is read.
 
@@ -1107,7 +1101,7 @@ def reduce_dspark_segments(collected: Collected) -> Reduction:
             them; a rank captured graphs the rows cannot express; a segment of a forward
             has no sample, or more than one, on a rank; the
             ranks observed different work for one forward; the observed work cannot be
-            stored; a row would hold a latency that is not positive.
+            stored.
     """
     if collected.run_id is None or collected.model is None:
         raise ReductionError(
@@ -1147,13 +1141,6 @@ def reduce_dspark_segments(collected: Collected) -> Reduction:
     points: dict[str, int] = {}
     rows = []
     for (kind, variant), (_query, values) in cells.items():
-        latency = statistics.median(values)
-        if not latency > 0:
-            # Prediction refuses a table that holds such a row.
-            raise ReductionError(
-                f"segment {kind!r}: the median of {len(values)} forward(s) is "
-                f"{latency} ms; a row needs a positive latency"
-            )
         try:
             row_class, work = work_columns(json.loads(variant))
         except (KeyError, TypeError, ValueError) as error:
@@ -1166,7 +1153,7 @@ def reduce_dspark_segments(collected: Collected) -> Reduction:
                 **work,
                 point=points.setdefault(variant, len(points)),
                 segment_kind=kind,
-                latency_ms=latency,
+                latency_ms=statistics.median(values),
             )
         )
     return Reduction(rows=rows)

@@ -19,11 +19,11 @@ def queued(lab):
     return intent
 
 
-@pytest.mark.parametrize("failure", ["revision", "coverage"])
-def test_success_is_not_coverage(lab, failure):
+@pytest.mark.parametrize("failure", ["revision", "provenance"])
+def test_provenance_mismatch_fails_without_retry(lab, failure):
     cfg, site, rev, *_ = lab
     root = Path(site["root"]) / "builds" / rev / "tiny"
-    if failure == "coverage":
+    if failure == "provenance":
         (root / "bridge.py").write_text("raise SystemExit(3)")
     else:
         script = root / "lib/simopus.py"
@@ -32,7 +32,7 @@ def test_success_is_not_coverage(lab, failure):
     file.write_text(json.dumps(dict(read(file), files=inventory(root))))
     intent = queued(lab)
     result = Site(site).work(intent["attempt"])
-    assert result["state"] == "FAILED"
+    assert result["state"] == "FAILED" and not result["retryable"]
     assert Site(site).observe(intent)["state"] == "FAILED"
 
 
