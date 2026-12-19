@@ -76,7 +76,7 @@ collect:
 def test_dashboard_keeps_decode_and_omits_only_interpolation_checks(
     registry, tp, total
 ):
-    jobs = Path(__file__).resolve().parents[3] / "docs/examples/dashboard/collector"
+    jobs = Path(__file__).resolve().parents[3] / ".github/config/collector"
     path = jobs / f"deepseek-v4.1-flash-tp{tp}.yaml"
     command, _ = parse_command(["--config", str(path)])
     plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=jobs)

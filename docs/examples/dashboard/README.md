@@ -3,11 +3,11 @@
 **Advanced** · Start with [one estimate](../estimator/first-prediction/README.md)
 or [one simulation](../simulator/first-simulation/README.md).
 
-Use the [Estimator index](estimator/cases.csv) to find a recipe and case ID,
-or the [Simulator index](simulator/cases.csv) to find a server and workload pair.
+Use the [Estimator index](../../../.github/config/estimator/cases.csv) to find a recipe and case ID,
+or the [Simulator index](../../../.github/config/simulator/cases.csv) to find a server and workload pair.
 The 307 MI355X cases run directly from YAML. The CSV files are for lookup only.
 
-Run the commands from `docs/examples/dashboard/` in the
+Run the commands from [`.github/config/`](../../../.github/config/) in the
 [SimOpus image](../../user/sglang-simulator-setup.md) with the inputs mounted
 read-only, a writable `/runs` directory and the extracted
 [PerfDB v0.1.0](https://github.com/ROCm/SimOpus/releases/tag/perfdb-v0.1.0)
@@ -28,12 +28,12 @@ SGLang release and UTC collection start minute.
 
 | Recipe | SGLang | Cases | Collection job |
 | --- | --- | ---: | --- |
-| [DeepSeek-R1 MXFP4 short](estimator/r1-mxfp4-short.yaml) | 0.5.12 | 24 | [R1 MXFP4](collector/deepseek-r1-0528-mxfp4.yaml) |
-| [DeepSeek-R1 MXFP4 8K/1K](estimator/r1-mxfp4-8k.yaml) | 0.5.12 | 5 | [R1 MXFP4](collector/deepseek-r1-0528-mxfp4.yaml) |
-| [DeepSeek-R1 FP8](estimator/r1-fp8-short.yaml) | 0.5.17 | 24 | [R1 FP8](collector/deepseek-r1.yaml) |
-| [GLM-5.2 MXFP4](estimator/glm52-mxfp4-short.yaml) | 0.5.16 | 24 | [GLM-5.2](collector/glm-5.2-mxfp4.yaml) |
-| [Kimi-K3](estimator/kimi-k3.yaml) | 0.5.19 | 35 | [Kimi-K3](collector/kimi-k3.yaml) |
-| [Qwen3.5-397B-A17B BF16](estimator/qwen35-bf16.yaml) | 0.5.22 | 24 | [Qwen3.5](collector/qwen3.5-397b-a17b.yaml) |
+| [DeepSeek-R1 MXFP4 short](../../../.github/config/estimator/r1-mxfp4-short.yaml) | 0.5.12 | 24 | [R1 MXFP4](../../../.github/config/collector/deepseek-r1-0528-mxfp4.yaml) |
+| [DeepSeek-R1 MXFP4 8K/1K](../../../.github/config/estimator/r1-mxfp4-8k.yaml) | 0.5.12 | 5 | [R1 MXFP4](../../../.github/config/collector/deepseek-r1-0528-mxfp4.yaml) |
+| [DeepSeek-R1 FP8](../../../.github/config/estimator/r1-fp8-short.yaml) | 0.5.17 | 24 | [R1 FP8](../../../.github/config/collector/deepseek-r1.yaml) |
+| [GLM-5.2 MXFP4](../../../.github/config/estimator/glm52-mxfp4-short.yaml) | 0.5.16 | 24 | [GLM-5.2](../../../.github/config/collector/glm-5.2-mxfp4.yaml) |
+| [Kimi-K3](../../../.github/config/estimator/kimi-k3.yaml) | 0.5.19 | 35 | [Kimi-K3](../../../.github/config/collector/kimi-k3.yaml) |
+| [Qwen3.5-397B-A17B BF16](../../../.github/config/estimator/qwen35-bf16.yaml) | 0.5.22 | 24 | [Qwen3.5](../../../.github/config/collector/qwen3.5-397b-a17b.yaml) |
 
 Read `summary.csv` and the [lookup evidence](../../user/results.md#check-which-configuration-supplied-the-costs).
 For the Dashboard's total token rate per GPU, multiply
@@ -41,23 +41,28 @@ For the Dashboard's total token rate per GPU, multiply
 
 ## Run a DeepSeek V4.1 Flash simulation
 
-Pass the two files from the same directory. Use a new output path for each run.
+Pass the `server_config` and `workload_config` paths from the same row of
+[the Simulator index](../../../.github/config/simulator/cases.csv).
+Paths are relative to `.github/config/`. Use a new output path for each run.
 The image provides the model configuration and tokenizer at `/work/model`.
 
 ### Fixed
 
 ```bash
-point=simulator/fixed/128k-1k/extend-512/tp2-c4
-simopus simulator --run --server-config "$point/server.yaml" \
-  --workload-config "$point/workload.yaml" --perfdb-dir /perfdb \
+simopus simulator --run \
+  --server-config simulator/fixed/servers/tp2-cached/mean-2.05.yaml \
+  --workload-config simulator/fixed/workloads/128k-1k/extend-512/c4.yaml \
+  --perfdb-dir /perfdb \
   --out /runs/fixed-128k-1k-extend-512-tp2-c4
 ```
 
 The 162 Fixed cases use SGLang 0.5.22 costs. The 36 cold cases disable radix
 caching. For the 126 cached cases, the input length includes the prefix
-(131072 + 512 tokens in this example). Each server file supplies the measured
-`mean_acceptance` for that case. Read the ten formal waves under `formal`
-in `result/result.json`.
+(131072 + 512 tokens in this example). Cases with the same TP size, cache mode
+and measured `mean_acceptance` share a server file. TP2 and TP4 can share a
+workload when the lengths and concurrency match. The 162 cases use 136 server
+files and 108 workloads. Read the ten formal waves under `formal` in
+`result/result.json`.
 
 ### AgentX
 
@@ -90,9 +95,9 @@ simopus collector --run --config collector/deepseek-v4.1-flash-tp2.yaml \
   --perfdb-dir /collection
 ```
 
-For each SGLang release used in simulation, run the [TP2 job](collector/deepseek-v4.1-flash-tp2.yaml),
-the [TP4 job](collector/deepseek-v4.1-flash-tp4.yaml) and the
-[shared prompt job](collector/deepseek-v4.1-flash-server-prompt.yaml).
+For each SGLang release used in simulation, run the [TP2 job](../../../.github/config/collector/deepseek-v4.1-flash-tp2.yaml),
+the [TP4 job](../../../.github/config/collector/deepseek-v4.1-flash-tp4.yaml) and the
+[shared prompt job](../../../.github/config/collector/deepseek-v4.1-flash-server-prompt.yaml).
 Each job measures the installed release. The eight jobs plan 2291 points on
 MI355X when counted once each. Check the completed runs for skipped points.
 

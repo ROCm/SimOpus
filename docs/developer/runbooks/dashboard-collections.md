@@ -7,7 +7,7 @@ jobs with 136 Built-in Estimator cases and 171 SGLang Simulator cases. Follow
 ## Built-in Estimator
 
 The five model jobs cover the decode endpoints of the six
-[Dashboard recipes](../../examples/dashboard/estimator/cases.csv). Prefill produces
+[Dashboard recipes](../../../.github/config/estimator/cases.csv). Prefill produces
 the first output token, so the first and last decode prefixes are `isl` and
 `isl + osl - 2`. The Estimator interpolates between samples. For Kimi-K3 at
 8192 input tokens, a 16384-token chunk holds at most two requests. The job
@@ -24,7 +24,7 @@ prefill forwards of the recipes of DeepSeek-R1-0528-MXFP4 and GLM-5.2-MXFP4 that
 more, 64 requests of 2048 tokens and 16, 32 and 64 requests of 8192 tokens, and a
 prediction extrapolates them.
 
-| [Dashboard recipe](../../examples/dashboard/estimator/) | Cases whose prefill forward holds more than 65536 tokens |
+| [Dashboard recipe](../../../.github/config/estimator/) | Cases whose prefill forward holds more than 65536 tokens |
 | --- | --- |
 | `r1-fp8-short.yaml` | 0 |
 | `r1-mxfp4-8k.yaml` | 3 |
@@ -47,9 +47,9 @@ they are already in the selected PerfDB. A smaller job does not remove old rows.
 
 | Dashboard job | Collection | Job points | Default family points | GPUs to allocate | Checkpoint input |
 | --- | --- | ---: | ---: | ---: | --- |
-| [TP2](../../examples/dashboard/collector/deepseek-v4.1-flash-tp2.yaml) | `dspark_segments` | 436 prefill + 235 decode = 671 | 687 | 2 | Weights |
-| [TP4](../../examples/dashboard/collector/deepseek-v4.1-flash-tp4.yaml) | `dspark_segments` | 406 prefill + 192 decode = 598 | 614 | 4 | Weights |
-| [Shared prompts](../../examples/dashboard/collector/deepseek-v4.1-flash-server-prompt.yaml) | `server_prompt` | 128 | 128 | 1 | Tokenizer |
+| [TP2](../../../.github/config/collector/deepseek-v4.1-flash-tp2.yaml) | `dspark_segments` | 436 prefill + 235 decode = 671 | 687 | 2 | Weights |
+| [TP4](../../../.github/config/collector/deepseek-v4.1-flash-tp4.yaml) | `dspark_segments` | 406 prefill + 192 decode = 598 | 614 | 4 | Weights |
+| [Shared prompts](../../../.github/config/collector/deepseek-v4.1-flash-server-prompt.yaml) | `server_prompt` | 128 | 128 | 1 | Tokenizer |
 
 Both worker jobs set `target_attention_variant: [candidate_unfiltered, candidate_filtered]`
 at decode prefixes 256 and 4352. The [model grid](../../user/reference/collect-jobs.md#model-grid)

@@ -1,0 +1,11 @@
+fixed_length:
+  isl: 266240
+  osl: 2048
+  concurrency: 16
+  prefix_len: 262144
+  waves: 10
+  seed: 0
+  sampling_params:
+    temperature: 1.0
+    top_k: 1
+    top_p: 1.0
