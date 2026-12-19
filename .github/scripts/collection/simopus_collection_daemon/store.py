@@ -160,6 +160,49 @@ def record(table, row):
     return out
 
 
+@contextmanager
+def read_only(path):
+    """Read a single snapshot without initializing or migrating the scheduler."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        if db.execute("PRAGMA user_version").fetchone()[0] != USER_VERSION:
+            raise sqlite3.DatabaseError("Unsupported scheduler database version")
+        db.execute("SELECT request_id FROM requests LIMIT 0")
+        yield db
+
+
+def read_queues(path):
+    """Read both queues and operator controls in the same transaction."""
+    with read_only(path) as db:
+
+        def rows(table, order, omit):
+            # The status page needs neither submitted inputs nor result manifests.
+            columns = [
+                f"NULL AS {column}" if key in omit else column
+                for column, key, _ in TABLES[table]
+            ]
+            columns.extend(("version", "created", "updated"))
+            sql = f"SELECT {', '.join(columns)} FROM {table} ORDER BY {order}"
+            return [record(table, row) for row in db.execute(sql)]
+
+        return (
+            rows("requests", "rowid DESC", {"submission", "manifest", "delivery"}),
+            rows("tasks", "request_id, position", {"accepted"}),
+            rows("attempts", "rowid", {"result"}),
+            dict(db.execute("SELECT site, since FROM paused_sites")),
+            {
+                (site, node): since
+                for site, node, since in db.execute(
+                    "SELECT site, node, since FROM excluded_nodes"
+                )
+            },
+        )
+
+
 def derive(status, failures, states):
     """Restate what the tasks say. Explicitly set request states are left alone."""
     if status not in DERIVED or not states:

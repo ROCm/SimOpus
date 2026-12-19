@@ -315,6 +315,7 @@ takes one config, full plan or approved profile and a source revision.
 | `resume` | Named site | Give a paused site new work again |
 | `abort` | Queue again for the same site | Pause a site, stop what it holds and queue those tasks again |
 | `backup` | Same config as serve | Copy the scheduler database consistently to a new file |
+| `dashboard` | `127.0.0.1:8765` | Serve a read-only HTTP status page for Queue A and Queue B directly from `scheduler.sqlite` without touching the Daemon socket |
 | `site serve` | One request | Serve the restricted SSH gateway on standard input and output |
 | `site work` | Named attempt | Execute the site's assigned work under the launcher |
 | `site prime-models` | All configured mounts | Hash reviewed replicas before a job |
@@ -331,6 +332,46 @@ takes one config, full plan or approved profile and a source revision.
 | `3` | `collector-run` found no daemon. The calling command collects by itself |
 | `69` | Daemon unreachable |
 | `75` | Wait deadline elapsed. The request can still be active |
+
+## Read-only queue dashboard
+
+Run the dashboard on the daemon host with access to the scheduler database
+and its SQLite sidecar files. The dashboard reads the data directory and
+site metadata from the daemon configuration. Use `--db PATH` to inspect a
+specific scheduler database, including a backup.
+
+```bash
+simopus-collection-daemon dashboard --config /etc/simopus-collection-daemon/daemon.json
+```
+
+The server listens on `127.0.0.1:8765` by default. Use `--port` to change
+the port. It exposes internal node names, job IDs and diagnostics to local
+users without authentication. Keep it on loopback. For remote access, run
+`ssh -N -L 8765:127.0.0.1:8765 DAEMON_HOST` on your workstation and open
+<http://127.0.0.1:8765/>.
+
+Each collapsed Queue A entry represents a submitted collection. Expand it to
+see its Queue B tasks, or use the flat view to search across requests. The
+page refreshes every five seconds and shows times in Beijing time. It reads
+a consistent SQLite snapshot without contacting the daemon socket or sites.
+Wait explanations are inferred from this snapshot and site settings. A
+candidate node is a possible placement until the site reports the actual host.
+
+`GET /healthz` checks scheduler database access. `GET /api/status` returns
+the snapshot as JSON. Each task has a recorded `status` and a display stage
+in `submission_stage`.
+
+| Display stage | Meaning |
+| --- | --- |
+| `NOT_SUBMITTED` | The task awaits dispatch |
+| `DISPATCHING` | The daemon recorded an attempt and may have sent it |
+| `SITE_WAITING` | The site is waiting for an execution slot |
+| `SLURM_QUEUED` | Slurm has the job and has yet to start it |
+| `RUNNING` | The site reports execution |
+| `FINALIZING` | Results await sealing or retrieval |
+| `COMPLETED` | The daemon accepted the task result |
+| `ATTENTION` | The task needs investigation |
+| `CANCELLED` | The task was cancelled |
 
 ## Tasks
 

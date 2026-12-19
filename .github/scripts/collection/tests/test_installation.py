@@ -10,7 +10,14 @@ import pytest
 
 @pytest.mark.parametrize(
     "arguments",
-    [[], ["site"], ["site", "work"], ["site", "builder"], ["site", "merger"]],
+    [
+        [],
+        ["dashboard"],
+        ["site"],
+        ["site", "work"],
+        ["site", "builder"],
+        ["site", "merger"],
+    ],
 )
 def test_standalone_entry_point(tmp_path, arguments):
     source = Path(__file__).resolve().parents[1]

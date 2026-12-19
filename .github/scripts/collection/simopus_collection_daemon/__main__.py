@@ -113,6 +113,23 @@ def parser():
     )
     backup.add_argument("output", type=Path)
     backup.add_argument("--config", type=Path, default=Path(config.CONFIG))
+    dashboard = sub.add_parser(
+        "dashboard",
+        help="serve a read-only HTTP status page directly from scheduler.sqlite",
+    )
+    dashboard.add_argument(
+        "--config",
+        type=Path,
+        default=Path(config.CONFIG),
+        help="daemon.json for the data directory and site metadata",
+    )
+    dashboard.add_argument("--db", type=Path, help="override the scheduler.sqlite path")
+    dashboard.add_argument(
+        "--host", default="127.0.0.1", help="loopback only (127.0.0.1 or localhost)"
+    )
+    dashboard.add_argument(
+        "--port", type=int, default=8765, help="HTTP port (default 8765)"
+    )
     cancel = sub.add_parser("cancel", help="cancel a request or one active attempt")
     cancel.add_argument("request")
     cancel.add_argument("--task")
@@ -192,6 +209,15 @@ def run(args):
         return serve(args["config"])
     if command == "backup":
         return backup(args["config"], args["output"])
+    if command == "dashboard":
+        from . import dashboard
+
+        return dashboard.serve(
+            db_path=args["db"],
+            config_path=args["config"],
+            host=args["host"],
+            port=args["port"],
+        )
     sock = args.pop("socket") or config.SOCKET
     request = args.get("request")
 
