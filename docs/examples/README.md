@@ -89,6 +89,7 @@ the Fixed comparisons and use AgentX for the longer replay.
 | --- | --- |
 | Derive model work without running kernels | [CollectPlan requirements](collector/missing-data/README.md) |
 | Collect a maintained Kimi TP8 domain on MI350X or MI355X | [Standard collection](collector/kimi-k3-tp8/README.md) |
+| Run the MI355X Dashboard predictions or collect their inputs | [Dashboard workloads](dashboard/README.md) |
 | Reuse a model family for a local checkpoint description | [Describe a model](estimator/model-description/README.md) |
 
 The first Built-in Estimator examples read MI355X collections, which your PerfDB

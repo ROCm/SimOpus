@@ -1,0 +1,12 @@
+# isl264192-osl2048-tp2-adp1-c4-p262144 | Fixed 256k-2k/extend-2k TP2 C4 | --workload-config
+fixed_length:
+  isl: 264192
+  osl: 2048
+  concurrency: 4
+  prefix_len: 262144
+  waves: 10
+  seed: 0
+  sampling_params:
+    temperature: 1.0
+    top_k: 1
+    top_p: 1.0

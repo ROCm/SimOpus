@@ -1,0 +1,78 @@
+# DeepSeek-R1 FP8 short context on MI355X.
+schema_version: 1
+id: deepseek-r1-mi355x-sglang-0517
+owner: simopus-team
+enabled: true
+
+model:
+  id: deepseek-ai/DeepSeek-R1
+  revision: 56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad
+
+platform:
+  gpu: mi355x
+  gpu_count: 8
+  topology: xgmi-8
+
+framework:
+  name: sglang
+  version: 0.5.17
+
+perfdb:
+  release_id: perfdb-ae6d5b6b508cacd61f0c5d10a71c4f035cec7138
+  collected_at: ["2026-10-20T04:35Z"]
+
+scenarios:
+  - id: 2k-1k
+    isl: 2048
+    osl: 1024
+  - id: 1k-1k
+    isl: 1024
+    osl: 1024
+  - id: 1k-512
+    isl: 1024
+    osl: 512
+  - id: 512-512
+    isl: 512
+    osl: 512
+
+precisions:
+  - id: fp8-fp8-kv
+    attn_dtype: bfloat16
+    kv_cache_dtype: fp8
+
+search_space:
+  static: null
+  disagg:
+    prefill_tp_size: [4]
+    prefill_pp_size: [1]
+    decode_tp_size: [4]
+    decode_pp_size: [1]
+    prefill_attention_dp_size: [1]
+    decode_attention_dp_size: [1]
+    prefill_moe_tp_size: [null]
+    prefill_moe_ep_size: [2]
+    decode_moe_tp_size: [null]
+    decode_moe_ep_size: [2]
+    prefill_batch_size: [1]
+    decode_batch_size: [1, 4, 8, 16, 32, 64]
+    prefill_num_workers: [1]
+    decode_num_workers: [1]
+    prefill_exec_mode: [eager]
+    decode_exec_mode: [cuda_graph]
+    moe_distribution: [auto]
+    kv_transfer_backend: [mori]
+
+tasks:
+  prediction: true
+  real_run: false
+
+schedule:
+  daily: false
+  manual: true
+
+policy:
+  timeout_seconds: 10800
+  warmup_runs: 0
+  repetitions: 1
+  aggregation: median
+  visibility: internal

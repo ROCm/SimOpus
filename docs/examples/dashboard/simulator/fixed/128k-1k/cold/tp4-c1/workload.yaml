@@ -1,0 +1,12 @@
+# isl131072-osl1024-tp4-adp1-c1 | Fixed 128k-1k/cold TP4 C1 | --workload-config
+fixed_length:
+  isl: 131072
+  osl: 1024
+  concurrency: 1
+  prefix_len: 0
+  waves: 10
+  seed: 0
+  sampling_params:
+    temperature: 1.0
+    top_k: 1
+    top_p: 1.0

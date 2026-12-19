@@ -1,0 +1,12 @@
+# isl133120-osl1024-tp4-adp1-c8-p131072 | Fixed 128k-1k/extend-2k TP4 C8 | --workload-config
+fixed_length:
+  isl: 133120
+  osl: 1024
+  concurrency: 8
+  prefix_len: 131072
+  waves: 10
+  seed: 0
+  sampling_params:
+    temperature: 1.0
+    top_k: 1
+    top_p: 1.0

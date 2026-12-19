@@ -313,7 +313,7 @@ Caller-owned runs and explicit shards use additional fields described under
 
 | Interface | Inputs | Returns |
 | --- | --- | --- |
-| `generate_collect_plan(capability_key, version=..., models=..., scan_grid=...)` | Capability, exact release, models and optional grid | `CollectPlan` |
+| `generate_collect_plan(capability_key, version=..., models=..., scan_grid=..., model_scan_grids=...)` | Capability, exact release, models and optional shared or model-specific grids | `CollectPlan` |
 | `operation_collect_plan(operations)` | `{operation: [shape, ...]}` in the operation's plan fields | Model-free `CollectPlan` |
 | `merge_collect_plans(plans)` | Sequence of plans | One plan with each operation, kernel source and normalized shape identity once |
 | `load_collect_plan(path, *, text=None)` | File path and optional text already read by the caller | Loaded plan |
@@ -344,12 +344,13 @@ inconsistent Collection declaration.
 generate one plan per phase with that pool's grid, then use
 `merge_collect_plans`.
 
-| `scan_grid` axis | Meaning |
+| Axis of `scan_grid` or a grid in `model_scan_grids` | Meaning |
 | --- | --- |
 | `B` | Requests in a forward |
 | `E`, `P` | New prefill tokens per request, and tokens already in its KV cache |
 | `S` | Total tokens per request, in place of `E` |
 | `G` | Tokens per request in the KV cache before a decode forward |
+| `target_attention_variant` | DeepSeek V4.1 Flash DSpark decode only. Select `candidate_unfiltered`, `candidate_filtered` or both for each `G`. Omit it to derive one graph per prefix |
 | `tp`, `attention_dp_size`, `ep` | Tensor-parallel size of the attention, its data-parallel copies, and the expert-parallel size of the MoE on their `tp × attention_dp_size` ranks |
 | `exec_mode`, `kv_cache_dtype` | Execution mode and cache format |
 
@@ -358,8 +359,9 @@ family defaults: omitted `P` is 0, omitted `tp`, `attention_dp_size` or `ep` is
 1, and a phase whose required axis is missing is refused. `ep` divides
 `tp × attention_dp_size` and the expert count, and a model whose operations do
 not describe attention data parallelism takes `attention_dp_size` 1, as the
-[model grid](collect-jobs.md#model-grid) of a collect job does. Without
-`scan_grid`, planning uses the model family's default grid.
+[model grid](collect-jobs.md#model-grid) of a collect job does.
+`model_scan_grids` maps model IDs to axes that override or extend `scan_grid`
+for that model. A model with neither grid uses its family's default plan.
 
 For model-free work:
 

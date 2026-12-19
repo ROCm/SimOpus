@@ -1,0 +1,69 @@
+# GLM-5.2-MXFP4 short context on MI355X.
+schema_version: 1
+id: glm-5.2-mxfp4-mi355x-sglang-0516
+owner: simopus-team
+enabled: true
+
+model:
+  id: amd/GLM-5.2-MXFP4
+  revision: 386bd0e4ec821f7b07975701cec3c3b953a5576a
+
+platform:
+  gpu: mi355x
+  gpu_count: 4
+  topology: xgmi-8
+
+framework:
+  name: sglang
+  version: 0.5.16
+
+perfdb:
+  release_id: perfdb-eaa92a703354193da59f0a8955c1571bda8f15aa
+  collected_at: ["2026-09-07T09:27Z"]
+
+scenarios:
+  - id: 2k-1k
+    isl: 2048
+    osl: 1024
+  - id: 1k-1k
+    isl: 1024
+    osl: 1024
+  - id: 1k-512
+    isl: 1024
+    osl: 512
+  - id: 512-512
+    isl: 512
+    osl: 512
+
+precisions:
+  - id: mxfp4
+    attn_dtype: bfloat16
+    kv_cache_dtype: fp8
+
+search_space:
+  static:
+    batch_size: [1, 4, 8, 16, 32, 64]
+    tp_size: [4]
+    pp_size: [1]
+    attention_dp_size: [1]
+    moe_tp_size: [null]
+    moe_ep_size: [1]
+    prefill_exec_mode: [eager]
+    decode_exec_mode: [cuda_graph]
+    moe_distribution: [auto]
+  disagg: null
+
+tasks:
+  prediction: true
+  real_run: false
+
+schedule:
+  daily: false
+  manual: true
+
+policy:
+  timeout_seconds: 10800
+  warmup_runs: 1
+  repetitions: 1
+  aggregation: median
+  visibility: internal

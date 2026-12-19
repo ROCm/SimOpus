@@ -15,11 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from itertools import product
 
-from simopus.schema import (
-    COLLECTION_EXEC_MODES,
-    COLLECTION_GRID_AXES,
-    COLLECTION_KV_CACHE_DTYPES,
-)
+from simopus.schema import COLLECTION_GRID_AXES, COLLECTION_GRID_CHOICES
 
 EXTERNAL_SCAN_AXES = COLLECTION_GRID_AXES
 
@@ -45,42 +41,25 @@ def validate_scan_grid(
         raise ValueError(f"{label} must choose S or E, not both; S = E + P")
     result: dict[str, list[int | str]] = {}
     for axis, values in value.items():
-        if axis in {"exec_mode", "kv_cache_dtype"}:
-            choices = (
-                COLLECTION_EXEC_MODES
-                if axis == "exec_mode"
-                else COLLECTION_KV_CACHE_DTYPES
-            )
-            if (
-                not isinstance(values, Sequence)
-                or isinstance(values, (str, bytes))
-                or not values
-                or any(
-                    not isinstance(item, str) or item not in choices for item in values
-                )
+        is_nonempty_sequence = (
+            isinstance(values, Sequence)
+            and not isinstance(values, (str, bytes))
+            and bool(values)
+        )
+        choices = COLLECTION_GRID_CHOICES.get(axis)
+        if choices is not None:
+            if not is_nonempty_sequence or any(
+                not isinstance(item, str) or item not in choices for item in values
+            ):
+                raise ValueError(f"{label}.{axis} must choose {' or '.join(choices)}")
+        else:
+            minimum = 0 if axis in {"G", "P"} else 1
+            if not is_nonempty_sequence or any(
+                type(item) is not int or item < minimum for item in values
             ):
                 raise ValueError(
-                    f"{label}.{axis} must choose "
-                    + (
-                        "eager or cuda_graph"
-                        if axis == "exec_mode"
-                        else "bfloat16 or fp8"
-                    )
+                    f"{label}.{axis} must be a nonempty sequence of integers >= {minimum}"
                 )
-            if len(values) != len(set(values)):
-                raise ValueError(f"{label}.{axis} contains duplicate values")
-            result[axis] = list(values)
-            continue
-        minimum = 0 if axis in {"G", "P"} else 1
-        if (
-            not isinstance(values, Sequence)
-            or isinstance(values, (str, bytes))
-            or not values
-            or any(type(item) is not int or int(item) < minimum for item in values)
-        ):
-            raise ValueError(
-                f"{label}.{axis} must be a nonempty sequence of integers >= {minimum}"
-            )
         if len(values) != len(set(values)):
             raise ValueError(f"{label}.{axis} contains duplicate values")
         result[axis] = list(values)

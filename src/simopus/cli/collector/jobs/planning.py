@@ -55,7 +55,10 @@ _SHARED = {
     "moe_ep_size": "ep",
 }
 _PREFILL = {"prefill_extend_len": "E", "prefill_prefix_len": "P"}
-_DECODE = {"decode_prefix_len": "G"}
+_DECODE = {
+    "decode_prefix_len": "G",
+    "target_attention_variant": "target_attention_variant",
+}
 
 
 @dataclass(frozen=True)
@@ -268,11 +271,11 @@ def _model_plan(name: str, entry: Entry, platform: Platform) -> CollectPlan:
     if grid.kv_cache_dtype is not None:
         shared["kv_cache_dtype"] = list(grid.kv_cache_dtype)
     plans = []
-    for phase, axes, modes in (
-        ("prefill", _PREFILL, grid.prefill_exec_mode),
-        ("decode", _DECODE, grid.decode_exec_mode),
+    for phase, lengths, axes, modes in (
+        ("prefill", grid.prefill_extend_len, _PREFILL, grid.prefill_exec_mode),
+        ("decode", grid.decode_prefix_len, _DECODE, grid.decode_exec_mode),
     ):
-        if getattr(grid, next(iter(axes))) is None:
+        if lengths is None:
             continue
         scan = {**shared, **_values(grid, axes)}
         if modes is not None:

@@ -10,10 +10,11 @@ query for every stored row with the same code that names a projected request.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_args
 
 from packaging.version import InvalidVersion, Version
 
+from simopus.schema import TargetAttentionVariant
 from simopus.sdk.contracts.database import DatabaseProfile
 from simopus.sdk.contracts.runtime.forward_input import NativeForwardInput
 from simopus.sdk.perfdb.database import PerfDB
@@ -180,7 +181,7 @@ def segments_sampling(phase: str) -> dict[str, Any]:
 
 
 # The attention variants a target graph is captured in.
-TARGET_VARIANTS = ("candidate_filtered", "candidate_unfiltered")
+TARGET_VARIANTS = get_args(TargetAttentionVariant)
 
 
 def graph_key(size: int, attention_variant: str | None) -> dict[str, Any]:

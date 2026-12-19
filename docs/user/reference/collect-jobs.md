@@ -90,6 +90,7 @@ outside the product of the first.
 | `prefill_extend_len` | none | Tokens a prefill forward adds to a request. Given: prefill is collected |
 | `prefill_prefix_len` | `[0]` | Tokens of a request in the KV cache before a prefill forward; a positive value needs a model with a prefix operation |
 | `decode_prefix_len` | none | Tokens of a request in the KV cache before a decode forward. Given: decode is collected |
+| `target_attention_variant` | derived from each decode prefix | DeepSeek V4.1 Flash DSpark only. Select `candidate_unfiltered`, `candidate_filtered` or both at every `decode_prefix_len`. Each value may appear once. Prefill is unchanged |
 | `tp_size` | `[1]` | Ranks of the tensor-parallel group of the attention |
 | `attention_dp_size` | `[1]` | Copies of the attention, each on `tp_size` ranks with requests of its own; the MoE runs on all `tp_size × attention_dp_size` ranks. A model whose operations do not describe attention data parallelism, Qwen3-32B-FP8, Kimi-K3, DeepSeek V4 Pro or V4.1 Flash, GLM-5.3-Flash or Qwen3.8-Flash-Next, takes 1: the planner refuses another value and names the model |
 | `moe_ep_size` | `[1]` | Expert-parallel size of the MoE; it divides `tp_size × attention_dp_size` and the expert count, and `tp_size × attention_dp_size / moe_ep_size` divides the expert width (`moe_intermediate_size`). A model whose operations do not describe expert parallelism, a dense model or DeepSeek V4.1 Flash, takes 1; Qwen3.8-Flash-Next takes more than 1 |
