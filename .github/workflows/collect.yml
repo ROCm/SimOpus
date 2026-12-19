@@ -182,8 +182,11 @@ jobs:
           fi
           # The code of this commit collects, with the packages of the runner.
           export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
-          # A new directory of this job, so the artifact holds this job's runs only.
-          python3 -m simopus perfdb --init --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"
+          # The remote site supplies its own PerfDB and delivers into a fresh directory.
+          # A standalone runner needs the same fresh seed as a site worker.
+          if [[ -z ${SIMOPUS_COLLECTION_SOCKET:-} ]]; then
+            python3 .github/scripts/collection/perfctl/seed.py "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite"
+          fi
           # The command takes the runner's signals itself when the run is cancelled.
           exec python3 -m simopus collector --run "${job[@]}" --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"
       - name: Upload the PerfDB

@@ -1,0 +1,44 @@
+name: Collect Dashboard
+run-name: Collect Dashboard · ${{ inputs.config || 'all' }}
+on:
+  workflow_call:
+    inputs:
+      config:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      config:
+        description: Collection job
+        required: true
+        type: choice
+        default: deepseek-r1
+        options:
+          - all
+          - deepseek-r1
+          - deepseek-r1-0528-mxfp4
+          - glm-5.2-mxfp4
+          - qwen3.5-397b-a17b
+          - kimi-k3
+          - deepseek-v4.1-flash-tp2
+          - deepseek-v4.1-flash-tp4
+          - deepseek-v4.1-flash-server-prompt
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    name: ${{ matrix.config }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config: >-
+          ${{ fromJSON(inputs.config == 'all' &&
+          '["deepseek-r1","deepseek-r1-0528-mxfp4","glm-5.2-mxfp4","qwen3.5-397b-a17b","kimi-k3",
+          "deepseek-v4.1-flash-tp2","deepseek-v4.1-flash-tp4","deepseek-v4.1-flash-server-prompt"]'
+          || format('[{0}]', toJSON(inputs.config))) }}
+    uses: ./.github/workflows/collect.yml
+    with:
+      config: .github/config/collector/${{ matrix.config }}.yaml
+      site: cluster

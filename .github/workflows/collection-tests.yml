@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - .github/scripts/collection/**
+      - .github/config/collector/**
+      - .github/workflows/collect-dashboard.yml
       - .github/workflows/collect.yml
       - .github/workflows/collect-cancel.yml
       - .github/workflows/collect-deepseek-v41-flash.yml

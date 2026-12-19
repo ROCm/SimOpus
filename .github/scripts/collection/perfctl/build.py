@@ -256,23 +256,7 @@ def prepare(
         )
         # Use only the wheel's schema and registry in a brand new file. Neither
         # a caller's PerfDB directory nor an existing database is opened.
-        run(
-            "-c",
-            """
-import sqlite3, sys
-from contextlib import closing
-from pathlib import Path
-from simopus.sdk.perfdb.schema.ddl import schema_sql, initial_data_sql
-path = Path(sys.argv[1])
-path.touch(exist_ok=False)
-with closing(sqlite3.connect(path)) as db:
-    db.executescript(schema_sql())
-    db.executescript("BEGIN;\\n" + initial_data_sql() + "\\nCOMMIT;")
-    if db.execute("pragma foreign_key_check").fetchone():
-        raise ValueError("invalid seed")
-""",
-            root / "perfdb.sqlite",
-        )
+        run(HELPERS / "seed.py", root / "perfdb.sqlite")
 
         def inspect(kind, argument):
             planner = subprocess.run(

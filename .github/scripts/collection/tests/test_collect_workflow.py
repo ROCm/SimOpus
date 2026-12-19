@@ -17,6 +17,7 @@ import pytest
 WORKFLOW = Path(".github/workflows/collect.yml")
 SITES = WORKFLOW.with_name("collect-sites.yml")
 CANCEL = WORKFLOW.with_name("collect-cancel.yml")
+DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
 # The workflows that collect a job file, and the file of each.
 JOBS = Path(".github/scripts/collection/jobs")
 CALLERS = {
@@ -52,12 +53,13 @@ RUNNER = {
     "GITHUB_RUN_ATTEMPT",
     "RUNNER_TEMP",
     "PYTHONPATH",
+    "SIMOPUS_COLLECTION_SOCKET",
 }
 # Records each call with its search path, then answers as the test asks.
 PYTHON = """#!/bin/sh
 { printf '%s\\0' "$PYTHONPATH" "$@"; echo; } >> "$CALLS"
 case " $* " in
-    *" --init "*) mkdir -p "$6" && echo empty > "$6/perfdb.sqlite" ;;
+    *"/seed.py "*) mkdir -p "$(dirname "$2")" && echo empty > "$2" ;;
     *" --list "*) echo "run_id  status" ;;
 esac
 case " $* " in *" collector "*) exit "${EXIT:-0}" ;; esac
@@ -200,7 +202,7 @@ def test_collect_workflow_takes_the_same_inputs_from_callers_and_the_form():
         assert f"      {key}:" not in COLLECT.header
 
 
-def test_collect_workflow_does_not_know_its_runner():
+def test_collect_workflow_delegates_placement_to_the_command():
     assert list(COLLECT.jobs) == ["collect"]
     job = COLLECT.jobs["collect"]
     # Any runner with the label collects, whatever serves it.
@@ -208,10 +210,9 @@ def test_collect_workflow_does_not_know_its_runner():
     assert not re.search(r"\bif:|needs:|container:|services:", COLLECT.body)
     # The Daemon's client is the command's business, never the workflow's.
     code = "".join(map(script, COLLECT.steps("collect", runs=True)))
-    assert "simopus-collection-daemon" not in code and "daemon" not in code.lower()
-    assert "SIMOPUS_COLLECTION_SOCKET" not in COLLECT.text
+    assert "simopus-collection-daemon" not in code
+    assert "--init" not in code
     assert re.findall(r"python3 -m simopus (\S+ \S+)", code) == [
-        "perfdb --init",
         "collector --run",
         "perfdb --list",
     ]
@@ -374,10 +375,18 @@ def test_collect_workflow_collects_with_the_code_of_the_checkout(run):
     assert done.returncode == 0, done.stderr
     path = str(work / "src")
     assert done.calls == [
-        [path, "-m", "simopus", "perfdb", "--init", "--perfdb-dir", str(result)],
+        [
+            path,
+            ".github/scripts/collection/perfctl/seed.py",
+            str(result / "perfdb.sqlite"),
+        ],
         [path, "-m", "simopus", "collector", "--run"]
         + ["--config", str(work / "jobs/gemm.yaml"), "--perfdb-dir", str(result)],
     ]
+    remote = run(
+        COLLECT, "collect", 1, SIMOPUS_COLLECTION_SOCKET="/ipc/socket", **given
+    )
+    assert remote.returncode == 0 and remote.calls == done.calls[1:]
     # The packages a runner provides stay behind the code of the checkout.
     done = run(COLLECT, "collect", 1, PYTHONPATH="/packages", **given)
     assert {call[0] for call in done.calls} == {path + os.pathsep + "/packages"}
@@ -634,6 +643,8 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     assert {
         ".github/scripts/collection/**",
         str(WORKFLOW),
+        str(DASHBOARD),
+        ".github/config/collector/**",
         str(SITES),
         str(CANCEL),
         *map(str, CALLERS),
@@ -655,3 +666,27 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
         "SIMOPUS_COLLECTION_SOURCE" in commands
         and "pytest -q .github/scripts/collection/tests" in commands
     )
+
+
+def test_dashboard_form_and_matrix_match_the_collection_directory():
+    import json
+
+    import yaml
+
+    workflow = yaml.load(DASHBOARD.read_text(), Loader=yaml.BaseLoader)
+    form = workflow["on"]["workflow_dispatch"]["inputs"]["config"]
+    files = sorted(p.stem for p in Path(".github/config/collector").glob("*.yaml"))
+    assert form["type"] == "choice" and form["default"] in files
+    assert sorted(form["options"]) == sorted(["all", *files])
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["collect"]
+    assert job["strategy"]["fail-fast"] == "false"
+    expression = job["strategy"]["matrix"]["config"]
+    assert "inputs.config == 'all'" in expression
+    assert sorted(json.loads(expression.split("'")[3])) == files
+    assert "format('[{0}]', toJSON(inputs.config))" in expression
+    assert job["uses"] == f"./{WORKFLOW}"
+    assert job["with"] == {
+        "config": ".github/config/collector/${{ matrix.config }}.yaml",
+        "site": "cluster",
+    }

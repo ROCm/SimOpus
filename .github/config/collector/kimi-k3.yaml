@@ -44,7 +44,7 @@ collect:
   decode:
     model: moonshotai/Kimi-K3
     # Mount the snapshot directory containing config.json and the trained weights.
-    checkpoint: /models/Kimi-K3
+    checkpoint: /models/hub/models--moonshotai--Kimi-K3/snapshots/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b
     grid:
       batch_size: [1, 2, 4, 8, 16, 32, 64]
       # Prefill emits the first token. Decode runs from ISL through ISL + OSL - 2.

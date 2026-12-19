@@ -416,9 +416,8 @@ def test_collector_command_is_collected_and_fills_its_perfdb(
     daemon.cfg["socket"] = sock
     cpu_samples(monkeypatch, 3)
     out = tmp_path / "result" / "perfdb"
-    # The new PerfDB of a workflow job, made by the code that asks for the collection.
-    assert simopus(["perfdb", "--init", "--perfdb-dir", str(out)]) == 0
-    assert rows(out / "perfdb.sqlite", "select count(*) from run") == [(0,)]
+    # The runner gives the daemon a fresh destination. Only the site needs a seed.
+    assert not out.exists()
     command = ["--config", str(GEMM), "--perfdb-dir", str(out)]
     log = io.StringIO()
     with operating(daemon, {"test": site}):
