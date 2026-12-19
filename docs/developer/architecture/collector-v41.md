@@ -478,27 +478,19 @@ point of 320 rounds and 2 repetitions gives 320 forwards to a decode row.
 
 ### Checks of a run point
 
-A run point stores the rows of a phase when the forwards of that phase that
-would become rows pass two checks:
+The Collector logs timing diagnostics for each run point and phase when either
+threshold is exceeded. Every measured forward in the statistic defined above
+contributes to the stored rows.
 
-- On every rank, the medians of the segments over the forwards add up to the
-  median of the whole worker call (the region `forward`) within 1%. This is
-  what the rows store against what they should add up to: a region the
-  segments leave out shows in every forward, and one stalled call moves no
-  median. Two grids on MI355X, at TP2 and TP4, are within 0.7% forward by
-  forward.
-- The whole call, on the slowest rank, scatters over the forwards by no more
-  than 8%, as (p90 - p10) / median. In those two grids 2 of 484 run points
-  exceed it, both with small prefill forwards at TP4; a host that moves memory
-  between NUMA nodes under the Engine gave 8% to 18% in a quarter of its
-  points. For the decode steps of a `natural` run the limit is 15%: a server
-  that accepts naturally runs decode steps that differ from one another (12 of
-  75 points scattered by 8% to 14% on MI350X at TP2, none by more).
+- On each rank, compare the sum of the segment medians with the median of
+  the whole worker call (the region `forward`). The warning threshold is a
+  difference of 1%.
+- On the slowest rank, the whole-call scatter is (p90 - p10) / median. The
+  warning threshold is 8%, or 15% for decode steps under the `natural`
+  acceptance law.
 
-A point that fails a check stores no row of that phase. The log names the
-point, its phase and both values, and the run completes: a second collection
-of the points fills the hole. The checks do not find a point that is slowed
-evenly over all its forwards; comparing two collections does.
+Both diagnostics describe variation within the point. Comparing collections
+can reveal a slowdown shared by all its forwards.
 
 A run point whose requests the Engine cannot hold is not run. Its requests may
 hold `batch_size` times the prompt and the output budget; the Engine holds what
@@ -558,8 +550,7 @@ The Collection stores no row and its run ends `failed` when:
 - the graph selections of a decode step read different lengths, or the step
   did not replay exactly one draft graph and one target graph;
 - the contract cannot name the observed work, or the row classes have no
-  column for it;
-- the median of a row is not positive.
+  column for it.
 
 Nothing else is checked: the reduction compares no source or digest and
 refuses no SGLang release. In the reduction the release of a run counts for

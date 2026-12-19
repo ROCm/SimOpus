@@ -16,7 +16,7 @@ DATA = "/var/lib/simopus-collection-daemon"
 SOCKET = "/run/simopus-collection-daemon/daemon.sock"
 # What a site must be known to support before the Daemon sends it such an intent.
 # An older site would silently ignore an override or look for a profile name.
-FEATURES = {"direct", "resources"}
+FEATURES = {"direct", "resources", "placement"}
 KEYS = {
     "data",
     "socket",
@@ -68,6 +68,13 @@ def load(path):
             require(
                 isinstance(site["nodes"], list) and all(map(name, site["nodes"])),
                 "invalid site nodes",
+            )
+        if "placement" in features:
+            require(
+                site.get("nodes")
+                and len(site["nodes"]) == len(set(site["nodes"]))
+                and ("ssh" in site or site.get("backend") == "slurm"),
+                "placement requires a Slurm site with a node inventory",
             )
     require(cfg.get("default_site") in sites, "default_site is not a configured site")
     profiles = cfg.get("profiles")

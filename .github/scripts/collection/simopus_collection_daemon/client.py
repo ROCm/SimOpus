@@ -314,6 +314,23 @@ def site_table(answer):
     return "\n".join(lines)
 
 
+def node_table(answer):
+    lines = [
+        f"Site {answer['site']} ({'paused' if answer['paused'] else 'active'})",
+        f"{'Node':<28}{'Policy':<12}{'Slurm':<24}{'Free GPUs':>10}  Cached weights",
+    ]
+    for row in answer["nodes"]:
+        info = row["capacity"] or {}
+        cached = sorted(
+            model for model, entry in info.get("cache", {}).items() if entry["weights"]
+        )
+        lines.append(
+            f"{row['node']:<28}{'excluded' if row['excluded'] else 'enabled':<12}"
+            f"{info.get('state', '-'):<24}{info.get('gpus', '-'):>10}  {', '.join(cached) or '-'}"
+        )
+    return "\n".join(lines)
+
+
 def aborted(answer):
     """What `abort` did to each attempt the site held, and where the tasks go."""
     lines = [f"Site {answer['site']} is paused."]

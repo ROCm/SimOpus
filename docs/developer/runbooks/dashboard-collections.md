@@ -6,6 +6,19 @@ their collections cover and what a prediction from a PerfDB collected on a host 
 
 [Run a collection](standard-collection.md) has the commands of a collection.
 
+In GitHub Actions, [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
+offers one job per file in [the Dashboard job directory](../../../.github/config/collector/).
+Choose a single job or `all` to run the five model jobs and the three Flash jobs.
+Each job publishes its own PerfDB and manifest. The manifest identifies the revision
+and input file used to build its plan.
+
+The Flash jobs in that directory specify their own grids. TP2 requests 436 prefill
+and 235 decode points, TP4 requests 406 prefill and 192 decode points, and
+`server_prompt` requests 64 points on each of the two prompt paths. The table
+below describes the default family plan. To inspect coverage of a workflow run,
+compare its stored works with the grid at the revision in its manifest. Keep every
+measured point even when coverage is partial.
+
 The Built-in Estimator predicts the curves of five models from the official recipes of
 [`docs/examples/estimator/support-recipes/`](../../examples/estimator/support-recipes/README.md).
 To predict a recipe from a PerfDB collected on a host, collect the model of the recipe
@@ -63,13 +76,12 @@ points at TP2 and of 574 of its 614 at TP4, and hold 617 and
 573 works. Other runs of that release hold the 128 prompts
 ([prompts before the scheduler](../architecture/collector-v41.md#prompts-before-the-scheduler)).
 
-A pass over the works of a part stores no row of a phase of a run point whose forwards fail the
-[checks of the Collection](../architecture/collector-v41.md#checks-of-a-run-point): its
-reduction refuses that phase. It stores no row either of a run point whose requests the
-Engine of the host cannot hold, which is not run. Its run completes all the same, and
-says so for each such point. On MI350X the pass at
-TP4 stored 609 of its 614 run points and the pass at TP2 658 of 687, 10 of the others
-being more than the Engine of two MI350X holds.
+The [DSpark timing diagnostics](../architecture/collector-v41.md#checks-of-a-run-point)
+explain variation in the recorded results. When the Engine cannot hold a
+point's requests, the run logs that the point was skipped and the PerfDB
+retains the measured points of that run. Earlier collection passes on MI350X
+stored 609 of 614 TP4 points and 658 of 687 TP2 points under the former timing
+thresholds. Ten of the other TP2 points exceeded the Engine's capacity.
 
 The runs of a collection are those of the GPU of the host and of the SGLang release of the image. An
 official recipe names the GPU and the release of the collections it reads: to predict a

@@ -7,6 +7,7 @@ actions are only recorded here. The main loop carries them out.
 
 import hashlib
 import json
+import logging
 import re
 import subprocess
 import tempfile
@@ -687,6 +688,54 @@ class Handler:
                 for alias, settings in self.cfg["sites"].items()
             ]
         }
+
+    def nodes(self, alias, action="nodes", nodes=None):
+        """Inspect live placement or change the durable exclusions without a restart."""
+        site = self.site(alias)
+        require(
+            self.sites.supports(site, "placement"), "site does not enable placement"
+        )
+        inventory = self.sites.settings(site)["nodes"]
+        live = {}
+        if action == "nodes":
+            try:
+                live = self.sites.client(site).call("capacity", {})["nodes"]
+            except (
+                OSError,
+                subprocess.SubprocessError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
+                # An operator must be able to see restrictions during an outage.
+                live = {}
+        else:
+            require(
+                action in ("include", "exclude")
+                and isinstance(nodes, list)
+                and nodes
+                and all(name(node) in inventory for node in nodes),
+                "choose one or more configured nodes",
+            )
+            self.store.set_excluded(site, nodes, action == "exclude")
+            logging.getLogger("simopus_collection_daemon").info(
+                "%s nodes at %s: %s", action, site, ", ".join(nodes)
+            )
+            self.wake()
+        excluded = self.store.excluded_nodes()
+        return dict(
+            site=site,
+            paused=site in self.store.paused_sites(),
+            nodes=[
+                dict(
+                    node=node,
+                    excluded=(site, node) in excluded,
+                    since=excluded.get((site, node)),
+                    capacity=live.get(node),
+                )
+                for node in inventory
+            ],
+        )
 
     def pause(self, alias):
         """Give the site no new work. What it already holds runs to its end."""

@@ -257,8 +257,8 @@ def overrides(config, intent):
     return settings
 
 
-def batch_options(config, intent):
-    aid = intent["attempt"]
+def allocation(config, intent):
+    """Compute the same resource requirements for placement and for sbatch."""
     gpus = intent["spec"]["gpus"]
     requested = requested_gpus(config, gpus)
     # Validation before the claim and the native submission both pass through
@@ -272,22 +272,8 @@ def batch_options(config, intent):
         if gpus and key in config and whole not in replaced
     }
     config = config | replaced
-    flags = [
-        "--job-name=pc-" + aid,
-        "--comment=perfctl-" + aid,
-        "--nodes=1",
-        "--ntasks=1",
-    ]
-    node = intent["node"]
-    if not node and "model_nodes" in config:
-        # A tokenizer-only task also needs the node holding its local files.
-        homes = config["model_nodes"]
-        targets = intent["spec"].get("checkpoints", {})
-        nodes = {homes[model] for model in targets if model in homes}
-        require(len(nodes) <= 1, "checkpoints require different nodes")
-        node = next(iter(nodes), None)
-    if node:
-        flags.append("--nodelist=" + name(node))
+    flags = []
+    demand = dict(gpus=requested, cpus=1, memory=0, partition=None, exclusive=False)
     for key in ("account", "partition", "qos", "reservation"):
         value = (
             config.get("host_partition")
@@ -296,6 +282,8 @@ def batch_options(config, intent):
         )
         if value:
             flags.append("--" + key + "=" + name(value))
+            if key == "partition":
+                demand["partition"] = value
     if "minutes" in config:
         require(
             type(config["minutes"]) is int and config["minutes"] > 0,
@@ -304,28 +292,82 @@ def batch_options(config, intent):
         hours, minutes = divmod(config["minutes"], 60)
         flags.append(f"--time={hours:02d}:{minutes:02d}:00")
     if "mem_per_gpu" in share:
-        require(memory(share["mem_per_gpu"]) > 0, "invalid mem_per_gpu")
+        demand["memory"] = memory(share["mem_per_gpu"]) * gpus
+        require(demand["memory"] > 0, "invalid mem_per_gpu")
         flags.append("--mem-per-gpu=" + str(share["mem_per_gpu"]))
     elif "mem" in config:
-        memory(config["mem"])
+        # Slurm interprets --mem=0 as all memory on the node.
+        demand["memory"] = memory(config["mem"]) or None
         flags.append("--mem=" + str(config["mem"]))
     if not gpus:
         count = host_cpu_count(config)
-        flags.append(f"--cpus-per-task={config.get('host_cpus_per_task', count)}")
+        demand["cpus"] = config.get("host_cpus_per_task", count)
+        flags.append(f"--cpus-per-task={demand['cpus']}")
     elif "cpus_per_gpu" in share:
         cpus = share["cpus_per_gpu"]
         require(type(cpus) is int and cpus > 0, "invalid cpus_per_gpu")
+        demand["cpus"] = cpus * gpus
         flags.append(f"--cpus-per-gpu={cpus}")
     elif "cpus_per_task" in config:
         cpus = config["cpus_per_task"]
         require(type(cpus) is int and cpus > 0, "invalid cpus_per_task")
+        demand["cpus"] = cpus
         flags.append(f"--cpus-per-task={cpus}")
     gpu_type = name(config["gpu_gres_type"]) + ":" if "gpu_gres_type" in config else ""
     if requested:
         flags.append("--gpus=" + gpu_type + str(requested))
     if config.get("whole_node"):
+        demand["exclusive"] = True
         flags.append("--exclusive")
-    return flags
+    return flags, demand
+
+
+def batch_options(config, intent):
+    aid = intent["attempt"]
+    flags = [
+        "--job-name=pc-" + aid,
+        "--comment=perfctl-" + aid,
+        "--nodes=1",
+        "--ntasks=1",
+    ]
+    if node := intent["node"]:
+        flags.append("--nodelist=" + name(node))
+    return flags + allocation(config, intent)[0]
+
+
+def node_capacity(config):
+    """Read the controller's allocation counters. Never infer idle from an error."""
+    nodes = list(map(name, config["nodes"]))
+    require(nodes, "missing Slurm inventory")
+    output = native(["scontrol", "-o", "show", "node", ",".join(nodes)])
+    rows = {}
+    for line in output.splitlines():
+        fields = dict(token.split("=", 1) for token in line.split() if "=" in token)
+        node = fields["NodeName"]
+        require(node in nodes and node not in rows, "unexpected Slurm node")
+        state, *flags = fields["State"].split("+")
+        available = state in ("IDLE", "MIXED") and set(flags) <= {"RESERVED"}
+
+        def gpu_count(key):
+            pairs = dict(item.split("=", 1) for item in fields[key].split(",") if item)
+            return int(pairs.get("gres/gpu", 0))
+
+        total = gpu_count("CfgTRES")
+        used = gpu_count("AllocTRES")
+        mem = int(fields["RealMemory"])
+        cpus = int(fields.get("CPUEfctv", fields["CPUTot"]))
+        rows[node] = dict(
+            state=fields["State"],
+            available=available,
+            idle=state == "IDLE",
+            partitions=fields["Partitions"].split(","),
+            gpus=max(0, total - used),
+            cpus=max(0, cpus - int(fields["CPUAlloc"])),
+            memory=max(0, mem - int(fields["AllocMem"])) * 1024,
+            total_memory=mem * 1024,
+        )
+    require(rows.keys() == set(nodes), "incomplete Slurm inventory")
+    return rows
 
 
 def cpu_set(value):

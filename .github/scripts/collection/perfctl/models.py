@@ -2,12 +2,14 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shlex
 import struct
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
@@ -313,6 +315,107 @@ def check_downloads(policy):
     )
 
 
+def snapshot_path(model, revision):
+    return Path("models--" + model.replace("/", "--")) / "snapshots" / revision
+
+
+def snapshot_revisions(paths):
+    """Describe only pinned Hub targets. A different revision is a cache miss."""
+    revisions = {}
+    for role, path in paths.items():
+        if role.startswith("target/"):
+            model = role.removeprefix("target/")
+            revision = Path(path).name
+            if (
+                re.fullmatch("[a-f0-9]{40}", revision)
+                and Path(path).parts[-3:] == snapshot_path(model, revision).parts
+            ):
+                revisions[model] = revision
+    return revisions
+
+
+def client_environment():
+    return {
+        "HOME": str(Path.home()),
+        "PATH": os.defpath,
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+    }
+
+
+# The reviewed site interpreter owns checkpoint inspection as well as downloads.
+# Probing never imports the Hub client or reads the contents of trained weights.
+CACHE_PROBE = """
+import json, sys
+from pathlib import Path
+from simopus.sdk.collector.checkpoints import has_weights
+
+result = {}
+for model, paths in json.loads(sys.argv[1]).items():
+    roots = list(map(Path, paths))
+    try:
+        result[model] = dict(
+            weights=any(map(has_weights, roots)),
+            files=any((root / "config.json").is_file() for root in roots),
+        )
+    except (OSError, ValueError):
+        continue
+print(json.dumps(result))
+"""
+
+
+def report_cache(site, node):
+    """Refresh advisory observations on the allocated node, outside measurement."""
+    policy = site.get("model_downloads")
+    if not policy or node not in site.get("nodes", []):
+        return
+    paths = {
+        model: [
+            str(Path(root) / snapshot_path(model, revision))
+            for root in site.get("model_mounts", {}).values()
+        ]
+        for model, revision in policy["snapshots"].items()
+    }
+    try:
+        data = subprocess.check_output(
+            [policy["python"], "-IB", "-c", CACHE_PROBE, json.dumps(paths)],
+            cwd="/",
+            env=client_environment(),
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        seen = {
+            model: dict(info, revision=policy["snapshots"][model])
+            for model, info in json.loads(data).items()
+        }
+        directory = Path(site["root"]) / "node-cache"
+        directory.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
+            f.write(encode(seen))
+        Path(f.name).replace(directory / (node + ".json"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # A cache hint cannot invalidate an attempt or serve as model evidence.
+        return
+
+
+def cache_hints(site, node):
+    """Use the initial inventory only until a worker observes this revision."""
+    versions = site.get("model_downloads", {}).get("snapshots", {})
+    hints = {
+        model: dict(weights=True, files=True, revision=versions.get(model))
+        for model, home in site.get("model_nodes", {}).items()
+        if home == node
+    }
+    try:
+        observed = read(Path(site["root"]) / "node-cache" / (node + ".json"))
+        for model, info in observed.items():
+            if model in versions and info["revision"] == versions[model]:
+                hints[model] = info
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return hints
+
+
 def prepare_weights(meta, spec, policy):
     """Fill only approved node-local snapshots, outside the offline measurement.
 
@@ -335,7 +438,7 @@ def prepare_weights(meta, spec, policy):
         mounted = mount(path, meta.get("mounts"))
         require(mounted, "unapproved site model mount")
         root, cache = map(Path, mounted)
-        relative = Path("models--" + model.replace("/", "--")) / "snapshots" / revision
+        relative = snapshot_path(model, revision)
         if str(root / relative) != path:
             # Other paths remain strictly local, including custom checkpoints.
             continue
@@ -357,11 +460,7 @@ def prepare_weights(meta, spec, policy):
                     str(target),
                 ],
                 cwd="/",
-                env={
-                    "HOME": str(Path.home()),
-                    "PATH": os.defpath,
-                    "HF_HUB_DISABLE_TELEMETRY": "1",
-                },
+                env=client_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

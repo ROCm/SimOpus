@@ -119,6 +119,16 @@ def parser():
     cancel.add_argument("--attempt")
     sites = sub.add_parser("sites", help="the sites and whether they take new work")
     sites.add_argument("--json", action="store_true")
+    for action, help_text in (
+        ("nodes", "show Slurm capacity and node exclusions"),
+        ("exclude", "stop dispatching new work to these nodes"),
+        ("include", "allow new work on these nodes again"),
+    ):
+        control = sub.add_parser(action, help=help_text)
+        control.add_argument("site")
+        if action != "nodes":
+            control.add_argument("nodes", nargs="+")
+        control.add_argument("--json", action="store_true")
     pause = sub.add_parser("pause", help="give a site no new work")
     pause.add_argument("site")
     resume = sub.add_parser("resume", help="give a paused site new work again")
@@ -216,6 +226,10 @@ def run(args):
     if command == "sites":
         answer = ask("sites")
         show(answer) if args["json"] else print(client.site_table(answer))
+        return 0
+    if command in ("nodes", "include", "exclude"):
+        answer = ask(command, site=args["site"], nodes=args.get("nodes"))
+        show(answer) if args["json"] else print(client.node_table(answer))
         return 0
     if command in ("pause", "resume"):
         print(client.site_table(ask(command, site=args["site"])))

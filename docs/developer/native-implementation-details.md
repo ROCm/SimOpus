@@ -175,6 +175,9 @@ Rules for a reduction (`Collection.reduce`, a function from `Collected` to
   reduction shares.
 - It decides the statistic of a row. State it in its docstring
   and in the [measurement reference](reference/collector-measurements.md).
+  Include every observed sample belonging to that statistic and preserve a
+  recorded zero. Use timing variation for diagnostics, and keep missing
+  observations visible in the run's output.
 - Build the row of an operation's point with
   `collected.row(op, identity, latency_ms=...)`, so a stored row and the plan
   shape it came from use the same field names. The identity holds the plan

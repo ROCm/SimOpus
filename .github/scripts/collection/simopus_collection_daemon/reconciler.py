@@ -58,6 +58,7 @@ class Reconciler:
         self.sites = sites
         self.swept = {}
         self.paused = {}
+        self.excluded = {}
 
     def step(self, first=()):
         """One bounded pass. An unreachable site only delays its own attempts."""
@@ -70,6 +71,7 @@ class Reconciler:
         }
         down, seen = set(), set()
         self.paused = self.store.paused_sites()
+        self.excluded = self.store.excluded_nodes()
         # Intents recorded in this round go first, each attempt at most once.
         for attempt in [*first, *self.store.open_attempts()]:
             site = attempt["site"]
@@ -112,13 +114,19 @@ class Reconciler:
             return False
         return self.withdraw(request, task, attempt)
 
+    def held(self, attempt):
+        site, node = attempt["site"], attempt["node"]
+        return (
+            site in self.paused
+            or (site, node) in self.excluded
+            or (not node and any(alias == site for alias, _ in self.excluded))
+        )
+
     def unwanted(self, request, task, attempt):
         """Nothing new goes to a site for a cancelled request, a task that
         moves, or while the site is paused."""
         return bool(
-            request["status"] == "CANCELLED"
-            or task["reroute"]
-            or attempt["site"] in self.paused
+            request["status"] == "CANCELLED" or task["reroute"] or self.held(attempt)
         )
 
     def commit(self, attempt, task, request, sending=False):
@@ -211,7 +219,7 @@ class Reconciler:
         intent, flags = attempt["intent"], attempt["flags"]
         cancelled = request["status"] == "CANCELLED"
         unsent = not ("sent" in flags or flags.get("claimed") or attempt["job"])
-        held = attempt["site"] in self.paused
+        held = self.held(attempt)
         if unsent and self.unwanted(request, task, attempt):
             # It never left the Daemon, so no site can claim it later. Whether
             # its site can be reached right now does not matter.

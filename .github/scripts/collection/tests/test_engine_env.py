@@ -11,6 +11,7 @@ from perfctl.site import Site
 
 IMAGE = "fixture@sha256:" + "a" * 64
 ENGINE = {
+    "AITER_JIT_DIR": "/tmp/pc/c/aiter",
     "SGLANG_SET_CPU_AFFINITY": "0",
     "GLOO_SOCKET_IFNAME": "lo",
     "NCCL_SOCKET_IFNAME": "lo",
@@ -38,8 +39,13 @@ def test_only_measurement_containers_receive_site_settings(
     cmd, _ = worker.command(tmp_path, work, meta, ["-m", "simopus"])
     assert "--network=none" in cmd
     assert engine_flags(cmd) == sorted(f"{k}={v}" for k, v in policy.items())
+    path = "PYTHONPATH=/perfctl/bundle/lib"
+    if "AITER_JIT_DIR" in policy:
+        path += ":/sgl-workspace/aiter/aiter/jit"
+    assert [arg for arg in cmd if arg.startswith("PYTHONPATH=")] == [path]
     verify, _ = worker.command(tmp_path, work, meta, ["bridge.py"])
     assert not engine_flags(verify)
+    assert "PYTHONPATH=/perfctl/bundle/lib" in verify
     _, env = worker.command(
         tmp_path, work, dict(meta, image=None, backend="manual"), ["-m", "simopus"]
     )
@@ -54,6 +60,8 @@ def test_only_measurement_containers_receive_site_settings(
         False,
         "",
         "MAX_JOBS=1",
+        {"AITER_JIT_DIR": "/perfctl/work/.aiter/jit"},
+        {"AITER_JIT_DIR": "/tmp/pc/c/aiter:/other"},
         {"SGLANG_SET_CPU_AFFINITY": "1"},
         {"SGLANG_SET_CPU_AFFINITY": 0},
         {"GLOO_SOCKET_IFNAME": "eth0"},
@@ -101,6 +109,9 @@ def test_request_bundle_and_host_cannot_set_site_policy(lab, monkeypatch, site_p
     (cmd,) = commands
     expected = site_policy.get("engine_env", {})
     assert engine_flags(cmd) == sorted(f"{k}={v}" for k, v in expected.items())
+    assert (
+        Path(settings["scratch"]) / intent["attempt"] / ".aiter/jit/build"
+    ).is_dir() == ("AITER_JIT_DIR" not in expected)
 
 
 def test_invalid_policy_after_admission_stops_before_launch(lab, monkeypatch):

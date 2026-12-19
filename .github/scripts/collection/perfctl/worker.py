@@ -29,7 +29,15 @@ from .common import (
 )
 from .containers import bounded_run, managed, resource_limits, run_options, stop_process
 from .delivery import MAX_DATABASE, MAX_INPUT
-from .models import approved, fingerprint, inputs, mount, prepare_weights, verify_models
+from .models import (
+    approved,
+    fingerprint,
+    inputs,
+    mount,
+    prepare_weights,
+    report_cache,
+    verify_models,
+)
 
 LOG_LIMIT = 1 << 20
 VERIFY_TIMEOUT = 120
@@ -38,6 +46,7 @@ CONTAINER_ROOT = Path("/perfctl/bundle")
 CONTAINER_WORK = Path("/perfctl/work")
 HOST_BOUND = ".perfctl-host-bound"
 ENGINE_ENV_VALUES = {
+    "AITER_JIT_DIR": {"/tmp/pc/c/aiter"},
     "SGLANG_SET_CPU_AFFINITY": {"0"},
     "GLOO_SOCKET_IFNAME": {"lo"},
     "NCCL_SOCKET_IFNAME": {"lo"},
@@ -451,6 +460,12 @@ def command(root, work, meta, args):
         cmd.extend(["--http-proxy=false", "--userns=keep-id"])
     if measuring:
         env.update(meta.get("engine_env", {}))
+        if "AITER_JIT_DIR" in env:
+            # On the read-only SGLang image AITER otherwise builds under HOME
+            # but imports from aiter.jit alone. Its explicit JIT directory
+            # makes it import by module name, looking there first. Keep the
+            # image's prebuilt extensions on that same search path.
+            env["PYTHONPATH"] += ":/sgl-workspace/aiter/aiter/jit"
         if placement := meta.get("placement"):
             cmd.extend(
                 [
@@ -870,7 +885,11 @@ def _execute(
                 ):
                     measurement["placement"] = host_placement(site, meta["image"])
                 cmd, env = command(root, work, measurement, args)
-                prepare_weights(meta, spec, site.get("model_downloads"))
+                try:
+                    prepare_weights(meta, spec, site.get("model_downloads"))
+                finally:
+                    if site.get("backend") == "slurm":
+                        report_cache(site, os.getenv("SLURMD_NODENAME"))
             except ValueError as error:
                 return fail(str(error), retryable=False)
             try:
@@ -907,9 +926,10 @@ def _execute(
             work.mkdir(parents=True, exist_ok=False)
             (work / "cache").mkdir()
             (work / "scratch").mkdir()
-            # Pre-create the non-root AITER user JIT dir so imports never
-            # copy root-only cache files from an upstream ROCm image.
-            (work / ".aiter/jit/build").mkdir(parents=True)
+            if "AITER_JIT_DIR" not in meta["engine_env"]:
+                # Without an explicit path, prevent AITER from copying
+                # root-only cache files from the image into the user's home.
+                (work / ".aiter/jit/build").mkdir(parents=True)
             with database(root / "perfdb.sqlite") as seed:
                 require(
                     not seed.execute("select 1 from run").fetchone()
@@ -1047,13 +1067,14 @@ def _execute(
                     timeout=min(wall_time(site) or VERIFY_TIMEOUT, VERIFY_TIMEOUT),
                 )
             except subprocess.TimeoutExpired:
-                code, log = None, b""
-        if code is None:
-            return fail("coverage verifier timed out", retryable=False)
+                return {"state": "STAGED", "reason": "provenance verifier timed out"}
         if code:
-            (dest / "coverage.log").write_bytes(log)
+            (dest / "verification.log").write_bytes(log)
             if code == 3:
-                return fail("coverage check failed, see site coverage.log")
+                return fail(
+                    "collection provenance mismatch, see site verification.log",
+                    retryable=False,
+                )
             raise RuntimeError("verifier unavailable, resume staged validation")
     marker = dict(
         state="SEALED",

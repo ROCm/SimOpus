@@ -22,7 +22,6 @@ from pathlib import Path
 from simopus.sdk import require_perfdb
 from simopus.sdk.perfdb.calibration import calibration_name
 from simopus.sdk.perfdb.inspection import check_perfdb
-from simopus.sdk.perfdb.schema import ROW_CLASSES
 from simopus.sdk.perfdb.schema.registry import REGISTRY_TABLES
 from simopus.sdk.perfdb.schema.types import TableBase
 from simopus.sdk.perfdb.store import STACK_FIELDS
@@ -122,26 +121,14 @@ def add_shard(target: Path, source: Path) -> None:
         runs = runs_to_merge(db)
         copy_stacks(db)
         offset = copy_rows(db)
-        measured = {
-            run
-            for row in ROW_CLASSES.values()
-            for (run,) in db.execute(
-                f'SELECT DISTINCT run_id FROM shard."{row.view_name()}"'
-            )
-        }
         for name, value in db.execute("SELECT name, value FROM shard.calibration"):
             kind, run, *model = name.split("/", 2)
             if int(run) not in runs:
                 raise ValueError(f"Calibration {name} belongs to no source run")
-            measured.add(int(run))
             key = calibration_name(
                 kind, int(run) + offset, model=model[0] if model else None
             )
             db.execute("INSERT INTO main.calibration VALUES (?, ?)", (key, value))
-        if missing := runs - measured:
-            raise ValueError(
-                f"Runs {sorted(missing)} contain no measurements or calibration"
-            )
 
 
 def merge(output: Path, sources: list[Path]) -> None:

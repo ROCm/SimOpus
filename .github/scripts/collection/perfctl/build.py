@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from .common import digest, name, publish, read, require, sha, sync
-from .models import approved, held, identities, inputs
+from .models import approved, held, identities, inputs, snapshot_revisions
 
 HELPERS = Path(__file__).parent
 
@@ -52,6 +52,7 @@ def describe_bundle(folder):
     # Keep host paths and the executable payload out of the bundle description.
     return {k: meta[k] for k in ("revision", "parts", "gpu", "framework", "image")} | {
         "models": meta.get("models", {}),
+        "snapshots": snapshot_revisions(meta.get("model_paths", {})),
         "recipe": meta.get("recipe"),
         "tree": meta.get("tree"),
         "wheel": next(
