@@ -38,21 +38,17 @@ def test_estimator_index_covers_every_expanded_case():
 
 
 def test_simulator_index_pairs_server_and_workload_for_each_case():
+    files = set((DASHBOARD / "simulator").rglob("*.yaml"))
     with (DASHBOARD / "simulator/cases.csv").open(encoding="utf-8") as index:
         rows = list(csv.DictReader(index))
     assert Counter(r["suite"] for r in rows) == {"fixed": 162, "agentx": 9}
     assert len({r["case_id"] for r in rows}) == len(rows)
-    for key, count in (("server_config", 145), ("workload_config", 117)):
-        paths = {DASHBOARD / row[key] for row in rows}
-        assert len(paths) == len({p.read_bytes() for p in paths}) == count
-    assert {
-        DASHBOARD / row[key]
-        for row in rows
-        for key in ("server_config", "workload_config")
-    } == set((DASHBOARD / "simulator").rglob("*.yaml"))
     for row in rows:
         server = DASHBOARD / row["server_config"]
         workload = DASHBOARD / row["workload_config"]
+        assert server.parent == workload.parent
+        files.remove(server)
+        files.remove(workload)
         args, simulation, _ = server_configuration(server)
         scheduler = simulation["scheduler"]
         predictor = simulation["predictor"]
@@ -74,3 +70,4 @@ def test_simulator_index_pairs_server_and_workload_for_each_case():
             [phase] = document["benchmark"]["phases"]
             assert phase["concurrency"] == int(row["concurrency"])
             assert phase["duration"] == int(row["duration_seconds"]) == 3600
+    assert not files

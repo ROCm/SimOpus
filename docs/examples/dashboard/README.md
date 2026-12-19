@@ -41,28 +41,23 @@ For the Dashboard's total token rate per GPU, multiply
 
 ## Run a DeepSeek V4.1 Flash simulation
 
-Pass the `server_config` and `workload_config` paths from the same row of
-[the Simulator index](../../../.github/config/simulator/cases.csv).
-Paths are relative to `.github/config/`. Use a new output path for each run.
+Pass the two files from the same directory. Use a new output path for each run.
 The image provides the model configuration and tokenizer at `/work/model`.
 
 ### Fixed
 
 ```bash
-simopus simulator --run \
-  --server-config simulator/fixed/servers/tp2-cached/mean-2.05.yaml \
-  --workload-config simulator/fixed/workloads/128k-1k/extend-512/c4.yaml \
-  --perfdb-dir /perfdb \
+point=simulator/fixed/128k-1k/extend-512/tp2-c4
+simopus simulator --run --server-config "$point/server.yaml" \
+  --workload-config "$point/workload.yaml" --perfdb-dir /perfdb \
   --out /runs/fixed-128k-1k-extend-512-tp2-c4
 ```
 
 The 162 Fixed cases use SGLang 0.5.22 costs. The 36 cold cases disable radix
 caching. For the 126 cached cases, the input length includes the prefix
-(131072 + 512 tokens in this example). Cases with the same TP size, cache mode
-and measured `mean_acceptance` share a server file. TP2 and TP4 can share a
-workload when the lengths and concurrency match. The 162 cases use 136 server
-files and 108 workloads. Read the ten formal waves under `formal` in
-`result/result.json`.
+(131072 + 512 tokens in this example). Each server file supplies the measured
+`mean_acceptance` for that case. Read the ten formal waves under `formal`
+in `result/result.json`.
 
 ### AgentX
 
