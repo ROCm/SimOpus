@@ -99,6 +99,7 @@ def host(sock, monkeypatch):
         return registration(name, url)
 
     executable(home / "gh", 'echo "$@" >> "$HOME/gh.log"\necho registration-only')
+    executable(home / "loginctl", 'test "$1" = show-user && echo yes')
     executable(
         home / "systemctl",
         'test "$*" = "--user is-active --quiet collection-runner@collection-wait-2.service"',
@@ -127,6 +128,27 @@ def test_defaults_and_configurable_pools():
     for bad in ("-1", "1.2", "01"):
         with pytest.raises(SystemExit):
             install.arguments([*base, "--wait-runners", bad])
+
+
+def test_linger_is_enabled_only_for_this_account_or_fails_before_registration(host):
+    path, _, calls = host
+    program = path.parent / "loginctl"
+    executable(program, 'if test "$1" = show-user; then echo no; else exit 1; fi')
+    with pytest.raises(ValueError, match="loginctl enable-linger"):
+        install.install(install.arguments(["--config", str(path)]))
+    assert ("download",) not in calls and not (path.parent / "gh.log").exists()
+    executable(
+        program,
+        f"""
+if test "$1" = show-user; then
+    if test -e "$HOME/linger"; then echo yes; else echo no; fi
+else
+    test "$*" = "--no-ask-password enable-linger {os.getuid()}"
+    touch "$HOME/linger"
+fi""",
+    )
+    install.ensure_linger()
+    assert (path.parent / "linger").exists()
 
 
 def test_install_starts_real_daemon_and_reuses_registrations_on_resize(host):
@@ -253,6 +275,32 @@ def test_token_is_private_and_never_in_registration_command(tmp_path, monkeypatc
         runner.metadata(data, "collection-wait-2", REPOSITORY)
     with pytest.raises(ValueError, match="another runner"):
         runner.metadata(data, INSTANCE, REPOSITORY + "-fork")
+
+
+@pytest.mark.parametrize(
+    "diagnostic,expected",
+    [
+        ("A runner exists with the same name", "Check its owner"),
+        ("Forbidden", "Check the token"),
+    ],
+)
+def test_registration_errors_keep_private_logs_out_of_the_terminal(
+    tmp_path, diagnostic, expected
+):
+    executable(
+        tmp_path / "config.sh",
+        f'echo "{diagnostic} $ACTIONS_RUNNER_INPUT_TOKEN" >&2\nexit 1',
+    )
+    result = subprocess.run(
+        ["bash", "-c", runner.REGISTER, "register", REPOSITORY, INSTANCE, "label"],
+        input=b"private-token\n",
+        cwd=tmp_path,
+        env=dict(os.environ, HOME=str(tmp_path)),
+        capture_output=True,
+    )
+    assert result.returncode == 1 and expected.encode() in result.stderr
+    assert b"private-token" in (tmp_path / "registration.log").read_bytes()
+    assert not result.stdout and b"private-token" not in result.stderr
 
 
 def test_listener_signals_ready_and_keeps_credentials_out_of_the_job(host, monkeypatch):

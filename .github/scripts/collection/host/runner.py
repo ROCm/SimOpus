@@ -24,7 +24,14 @@ REGISTER = (
 IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN
 export ACTIONS_RUNNER_INPUT_TOKEN
 ./config.sh --unattended --url "$1" --name "$2" --labels "$3" --no-default-labels \
-    --disableupdate --work _work >/tmp/registration.log 2>&1
+    --disableupdate --work _work >"$HOME/registration.log" 2>&1 || {
+    if grep -Fq 'A runner exists with the same name' "$HOME/registration.log"; then
+        echo 'Runner name already exists. Check its owner in GitHub Actions settings.' >&2
+    else
+        echo 'Registration failed. Check the token, repository access and connectivity.' >&2
+    fi
+    exit 1
+}
 unset ACTIONS_RUNNER_INPUT_TOKEN
 tar -cf - .runner .credentials .credentials_rsaparams
 """

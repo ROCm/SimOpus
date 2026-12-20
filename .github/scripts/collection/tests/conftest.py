@@ -37,6 +37,7 @@ def offline_commands(tmp_path, monkeypatch):
         "podman",
         "docker",
         "systemctl",
+        "loginctl",
         "gh",
     ):
         command = blocked / name

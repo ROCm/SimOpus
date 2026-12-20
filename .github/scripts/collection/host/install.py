@@ -263,6 +263,22 @@ def systemctl(*args):
     subprocess.run(["systemctl", "--user", *args], check=True)
 
 
+def ensure_linger():
+    """Keep this account's services alive after logout and start them at boot."""
+    user = str(os.getuid())
+    show = ["loginctl", "show-user", user, "--property=Linger", "--value"]
+    if subprocess.check_output(show, timeout=15).strip() == b"yes":
+        return
+    result = subprocess.run(
+        ["loginctl", "--no-ask-password", "enable-linger", user], timeout=15
+    )
+    require(
+        result.returncode == 0
+        and subprocess.check_output(show, timeout=15).strip() == b"yes",
+        f"ask the host administrator to run loginctl enable-linger {user}",
+    )
+
+
 def registration_token(path, repository):
     if path:
         private(path)
@@ -447,9 +463,17 @@ def install(args):
             private(folder)
         require(len(os.fsencode(cfg["socket"])) < 108, "Unix socket path too long")
         preflight(root, cfg)
-        for executable in ("systemctl", "docker", "python3.12", "ssh", "git"):
+        for executable in (
+            "systemctl",
+            "loginctl",
+            "docker",
+            "python3.12",
+            "ssh",
+            "git",
+        ):
             require(shutil.which(executable), f"missing {executable}")
         systemctl("show", "--property=Version")
+        ensure_linger()
         runtime = prepare_runtime(root, cfg)
         release = prepare_release(root, cfg, runtime)
         names = instances(args)
