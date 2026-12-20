@@ -625,7 +625,12 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     assert sorted(options["artifact-ids"].split(", ")) == sorted(
         "${{ needs." + key + ".outputs.artifact_id }}" for key in jobs
     )
-    assert "merge_dashboard.py" in combine["run"]
+    assert "merge_perfdb.py" in combine["run"]
+    assert f"--workflow {DASHBOARD}" in combine["run"]
+    assert (
+        '--output "$SIMOPUS_COLLECTION_RESULT/result" "$SIMOPUS_COLLECTION_RESULT"/inputs/*'
+        in combine["run"]
+    )
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert (
         upload["with"]["name"]

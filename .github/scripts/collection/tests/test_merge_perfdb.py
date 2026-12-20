@@ -1,6 +1,7 @@
-"""Offline Dashboard deliveries with overlapping database-local IDs."""
+"""Merge standalone files and workflow deliveries with overlapping local IDs."""
 
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -14,9 +15,11 @@ from shared.common import digest, read
 from shared.perfdb import database
 
 pytest.importorskip("simopus.sdk")
-from merge_dashboard import dashboard_configs, merge_dashboard  # noqa: E402
+from merge_perfdb import merge_perfdb, workflow_configs  # noqa: E402
 
-CONFIGS = dashboard_configs()
+SCRIPT = Path(__file__).resolve().parents[1] / "merge_perfdb.py"
+WORKFLOW = SCRIPT.parents[2] / "workflows/collect-dashboard.yml"
+CONFIGS = workflow_configs(WORKFLOW)
 CURRENT = dict(repository="owner/repo", sha="a" * 40, run_id="123", run_attempt="2")
 
 
@@ -55,7 +58,7 @@ def sample(seed, path, index):
 
 
 @pytest.fixture
-def dashboard(tmp_path, monkeypatch):
+def dashboard(tmp_path):
     seed = tmp_path / "seed/perfdb.sqlite"
     subprocess.run(
         [
@@ -65,7 +68,6 @@ def dashboard(tmp_path, monkeypatch):
         ],
         check=True,
     )
-    monkeypatch.setenv("SIMOPUS_PERFDB_DIR", str(seed.parent))
     for index, config in enumerate(sorted(CONFIGS)):
         artifact = tmp_path / f"inputs/result-{index}"
         artifact.mkdir(parents=True)
@@ -95,7 +97,12 @@ def dashboard(tmp_path, monkeypatch):
 def test_dashboard_preserves_each_input_and_maps_every_run(dashboard):
     inputs = dashboard / "inputs"
     before = {p: digest(p) for p in inputs.rglob("*") if p.is_file()}
-    merge_dashboard(dashboard, CONFIGS, CURRENT)
+    merge_perfdb(
+        dashboard / "result",
+        sorted((dashboard / "inputs").iterdir()),
+        configs=CONFIGS,
+        current=CURRENT,
+    )
     assert all(digest(path) == value for path, value in before.items())
     folder = dashboard / "result"
     receipt = read(folder / "manifest.json")
@@ -130,7 +137,7 @@ def test_dashboard_preserves_each_input_and_maps_every_run(dashboard):
 @pytest.mark.parametrize(
     "change,reason",
     [
-        ("missing", "missing Dashboard"),
+        ("missing", "missing workflow"),
         ("repeat", "repeated configuration"),
         ("gemm", "unexpected, changed or repeated configuration"),
         ("config", "changed or repeated"),
@@ -177,5 +184,142 @@ def test_dashboard_does_not_publish_a_misidentified_or_incomplete_set(
     if path.exists():
         path.write_text(json.dumps(obj))
     with pytest.raises(ValueError, match=reason):
-        merge_dashboard(dashboard, CONFIGS, CURRENT)
+        merge_perfdb(
+            dashboard / "result",
+            sorted((dashboard / "inputs").iterdir()),
+            configs=CONFIGS,
+            current=CURRENT,
+        )
     assert not (dashboard / "result").exists()
+
+
+def test_generic_cli_keeps_zero_values_failed_runs_and_same_start_times(dashboard):
+    first = dashboard / "inputs/result-1/perfdb.sqlite"
+    other = dashboard / "independent.sqlite"
+    sample(dashboard / "seed/perfdb.sqlite", other, 2)
+    with closing(sqlite3.connect(other)) as db, db:
+        db.execute(
+            "UPDATE run SET status='failed', started_at='2026-01-01T00:00:01.000000Z'"
+        )
+        db.execute("UPDATE invocation SET source_revision='older', plan=NULL")
+    before = [digest(p) for p in (first, other)]
+    result = dashboard / "new result"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+    env["SIMOPUS_PERFDB_DIR"] = str(dashboard / "absent")
+    subprocess.run(
+        [sys.executable, SCRIPT, "--output", result, first, other],
+        env=env,
+        cwd=dashboard,
+        check=True,
+    )
+    receipt = read(result / "manifest.json")
+    assert receipt["origin"] is None
+    entries = [item["databases"][0] for item in receipt["inputs"]]
+    assert (
+        [entry["digest"] for entry in entries]
+        == before
+        == [digest(p) for p in (first, other)]
+    )
+    assert [entry["runs"] for entry in entries] == [{"1": 1}, {"1": 2}]
+    with database(result / "perfdb.sqlite") as db:
+        assert db.execute(
+            "SELECT run_id,status,stderr,latency_ms FROM run JOIN allreduce USING(run_id) ORDER BY run_id"
+        ).fetchall() == [(1, "completed", "log 1", 0.0), (2, "failed", "log 2", 1.0)]
+    assert not (dashboard / "absent").exists()
+
+
+def test_generic_accepts_mixed_sources_and_split_artifacts(dashboard):
+    output = dashboard / "output"
+    folders = dashboard / "inputs"
+    merge_perfdb(output, [folders / "result-7", folders / "result-0/perfdb.sqlite"])
+    receipt = read(output / "manifest.json")
+    split, standalone = receipt["inputs"]
+    assert split["artifact"] == "result-7" and split["request"] == "r7"
+    assert [entry["runs"] for entry in split["databases"]] == [{"1": 1}, {"1": 2}]
+    assert standalone["databases"][0]["runs"] == {"1": 3}
+
+
+def test_workflow_cli_derives_the_expected_set_from_its_caller(dashboard):
+    inputs = dashboard / "inputs"
+    branch = sorted(CONFIGS)[:2]
+    workflow = dashboard / "collect-pair.yml"
+    workflow.write_text(
+        json.dumps(
+            {
+                "jobs": {
+                    "left": {"name": branch[0].stem},
+                    "right": {"name": branch[1].stem},
+                    "merge": {"needs": ["left", "right"]},
+                }
+            }
+        )
+    )
+    env = dict(
+        os.environ,
+        GITHUB_ACTIONS="true",
+        **{"GITHUB_" + k.upper(): v for k, v in CURRENT.items()},
+    )
+    output = dashboard / "pair"
+    subprocess.run(
+        [
+            sys.executable,
+            SCRIPT,
+            "--workflow",
+            workflow,
+            "--output",
+            output,
+            inputs / "result-0",
+            inputs / "result-1",
+        ],
+        cwd=dashboard,
+        env=env,
+        check=True,
+    )
+    receipt = read(output / "manifest.json")
+    assert [item["config"] for item in receipt["inputs"]] == [p.name for p in branch]
+    assert receipt["origin"]["run_id"] == CURRENT["run_id"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "repeat",
+        "bad-schema",
+        "foreign-key",
+        "wal",
+        "existing",
+        "unverified",
+        "no-origin",
+    ],
+)
+def test_merge_does_not_publish_partial_output_or_replace_a_file(dashboard, fault):
+    first = dashboard / "inputs/result-0/perfdb.sqlite"
+    second = dashboard / "inputs/result-1/perfdb.sqlite"
+    out = dashboard / "result"
+    options = {}
+    if fault == "repeat":
+        second = first
+    elif fault == "bad-schema":
+        with closing(sqlite3.connect(second)) as db, db:
+            db.execute("CREATE TABLE other(value)")
+    elif fault == "foreign-key":
+        with closing(sqlite3.connect(second)) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("UPDATE run SET invocation_id=999")
+    elif fault == "wal":
+        Path(str(second) + "-wal").touch()
+    elif fault == "existing":
+        out.mkdir()
+        (out / "perfdb.sqlite").write_bytes(b"original")
+    elif fault in ("unverified", "no-origin"):
+        options = dict(
+            configs=CONFIGS, current=CURRENT if fault == "unverified" else None
+        )
+    before = [digest(first), digest(second)]
+    with pytest.raises(ValueError):
+        merge_perfdb(out, [first, second], **options)
+    assert before == [digest(first), digest(second)]
+    if fault == "existing":
+        assert (out / "perfdb.sqlite").read_bytes() == b"original"
+    else:
+        assert not out.exists()
