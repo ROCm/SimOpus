@@ -1,4 +1,4 @@
-"""Site-side receipt store, scheduler adapters and restricted SSH transport."""
+"""Site-side receipt store, scheduler adapters and site request handling."""
 
 import fcntl
 import json
@@ -418,7 +418,7 @@ class Site:
                     },
                 )
             return job
-        return submit_batch(self.config, intent)
+        return submit_batch(self.config, intent, folder / "worker.log")
 
     def scheduler(self, intent, job):
         aid = intent["attempt"]

@@ -120,11 +120,12 @@ def test_native_submission_carries_the_overrides(monkeypatch):
     def native(args):
         assert args[0] == "sbatch"
         assert args[4].startswith("--chdir=")
-        submissions.append(args[5:-2])
+        assert args[5] == "--output=/worker.log"
+        submissions.append(args[6:-2])
         return "42"
 
     monkeypatch.setattr(batch, "native", native)
-    assert batch.submit_batch(site, request) == "42"
+    assert batch.submit_batch(site, request, "/worker.log") == "42"
     # The flags checked before a claim are the flags the scheduler receives.
     assert submissions == [batch.batch_options(site, request)]
     assert submissions == [replaced(2, *EVERY_FLAG)]
@@ -272,7 +273,8 @@ def test_intent_with_overrides_is_claimed_and_observed_verbatim(
     assert client.call("submit", request) == client.call("observe", request) == queued
     (sent,) = calls.read_text().splitlines()
     assert sent.split()[3] == "--chdir=/"
-    assert sent.split()[4:-2] == replaced(2, *EVERY_FLAG, "--gpus=1")
+    assert sent.split()[4] == f"--output={folder}/worker.log"
+    assert sent.split()[5:-2] == replaced(2, *EVERY_FLAG, "--gpus=1")
     # The same attempt with other resources is another intent, not this claim.
     for other in (
         dict(request, resources=dict(EVERY, minutes=91)),

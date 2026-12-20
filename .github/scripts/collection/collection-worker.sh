@@ -1,5 +1,5 @@
 #!/bin/sh
-# Slurm runs a spooled copy in the site directory selected by sbatch.
+# Slurm runs a spooled copy in the release directory selected by sbatch.
 set -eu
 umask 077
 test "$#" -eq 1
@@ -15,4 +15,4 @@ if test -n "${SLURM_JOB_ID:-}"; then
     SIMOPUS_COLLECTION_DEVICES=$("$site/allocated-devices") || SIMOPUS_COLLECTION_DEVICES=
     export SIMOPUS_COLLECTION_DEVICES
 fi
-exec "$site/current/collection-agent" work "$site/site.json" "$1"
+exec "$site/collection-agent" work "$site/site.json" "$1"

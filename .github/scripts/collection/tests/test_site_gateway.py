@@ -1,15 +1,16 @@
 """Site SSH commands come only from private controller policy."""
 
-import json
 import os
+import shlex
 import subprocess
-import sys
+from pathlib import Path
 
 import pytest
+from collection_daemon.bootstrap import REQUEST
 from collection_daemon.config import Sites
 from collection_daemon.gateway import Client
 from collection_shared.common import encode
-from conftest import OFFLINE, executable, staged
+from conftest import executable, staged
 
 
 @pytest.mark.parametrize(
@@ -31,17 +32,22 @@ def test_gateway_and_timeout_for_each_site_operation(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     config = tmp_path / "site.conf"
     config.touch()
-    endpoint = {"ssh": "shared", "ssh_config": str(config)}
+    endpoint = {
+        "ssh": "shared",
+        "ssh_config": str(config),
+        "root": str(tmp_path / "default"),
+        "backend": "slurm",
+    }
     controller = Sites(
         {
             "sites": {
                 "default": endpoint,
-                "other": dict(endpoint, gateway="collection-agent-site-flash-2"),
+                "other": dict(endpoint, root=str(tmp_path / "other")),
             },
         }
     )
-    payload = {"gateway": "collection-agent-site-untrusted", "ssh": "other-host"}
-    header = encode([action, payload])
+    payload = {"root": "/untrusted", "worker": "/untrusted", "ssh": "other-host"}
+    header = REQUEST + encode([action, payload])
     upload = action == "submit-bundle"
     path = tmp_path / "data" if upload or action == "retrieve" else None
     if upload:
@@ -50,7 +56,7 @@ def test_gateway_and_timeout_for_each_site_operation(
 
     def run(cmd, **kwargs):
         assert cmd[-4:-1] == ["-F", str(config), "shared"]
-        calls.append(cmd[-1])
+        calls.append(Path(shlex.split(cmd[-1])[-1]).parent.parent)
         assert kwargs["timeout"] == timeout and kwargs["check"]
         if upload:
             assert kwargs["stdin"].read() == header + b"archive\0"
@@ -67,7 +73,7 @@ def test_gateway_and_timeout_for_each_site_operation(
             assert path.read_bytes() == b"database\0"
         else:
             assert result == {"ok": True}
-    assert calls == ["collection-agent-site", "collection-agent-site-flash-2"]
+    assert calls == [tmp_path / "default", tmp_path / "other"]
 
 
 @pytest.mark.parametrize(
@@ -85,87 +91,68 @@ def test_model_recovery_timeout(monkeypatch, action, models, timeout):
 
     monkeypatch.setattr(subprocess, "check_output", reply)
     assert (
-        Client({"ssh": "login"}).call(action, {"models": models})["state"] == "STAGED"
+        Client({"ssh": "login", "backend": "slurm", "root": "/test"}).call(
+            action, {"models": models}
+        )["state"]
+        == "STAGED"
     )
 
 
 def test_shared_login_keeps_attempts_in_separate_roots(lab, tmp_path, monkeypatch):
     cfg, site, *_ = lab
-    other = dict(site, root=str(tmp_path / "other-root"))
-    for key, settings in [("primary", site), ("other", other)]:
-        (tmp_path / key).write_text(json.dumps(settings))
+    from test_daemon_faults import Slurm
+
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    primary = queue.site(site)
+    del primary["worker"]
+    primary["ssh"] = "shared"
+    other = dict(primary, root=str(tmp_path / "other-root"))
     executable(
         tmp_path / "ssh",
         'while test "$#" -gt 2; do shift; done\n'
         'test "$1" = shared\n'
-        'case "$2" in\n'
-        "  collection-agent-site) file=other ;;\n"
-        "  collection-agent-site-primary) file=primary ;;\n"
-        "  *) exit 97 ;;\n"
-        "esac\n"
-        f'exec "{sys.executable}" {OFFLINE} collection_agent serve "{tmp_path}/$file"',
+        'exec /bin/sh -c "$2"',
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    cfg["sites"] = {
-        "primary": {"ssh": "shared", "gateway": "collection-agent-site-primary"},
-        "other": {"ssh": "shared"},
-    }
+    cfg["sites"] = {"primary": primary, "other": other}
     controller = Sites(cfg)
     intent = staged(lab, site="primary")
-    assert "gateway" not in intent
     assert controller.client("primary").call("submit", intent)["state"] == "QUEUED"
     assert controller.client("other").call("observe", intent)["state"] == "ABSENT"
     assert controller.client("primary").call("observe", intent)["state"] == "QUEUED"
 
 
 @pytest.mark.parametrize(
-    "gateway",
+    "invalid",
     [
-        "collection-agent-site",
-        "collection-agent-site-0",
-        "collection-agent-site-" + "a" * 58,
-    ],
+        {"root": root}
+        for root in (
+            None,
+            False,
+            1,
+            [],
+            {},
+            "",
+            "relative",
+            "/",
+            "/site/../other",
+            "/site\0",
+            "/site\n",
+        )
+    ]
+    + [{"worker": "/old/path"}, {"gateway": "old-command"}, {"backend": None}],
 )
-def test_explicit_gateway(monkeypatch, gateway):
-    def check(cmd, **kwargs):
-        assert cmd[-2:] == ["shared", gateway]
-        return b"{}"
-
-    monkeypatch.setattr(subprocess, "check_output", check)
-    assert Client({"ssh": "shared", "gateway": gateway}).call("observe", {}) == {}
-
-
-@pytest.mark.parametrize(
-    "gateway",
-    [
-        None,
-        False,
-        1,
-        [],
-        {},
-        "",
-        "collection-agent-builder",
-        "/usr/bin/collection-agent-site",
-        "collection-agent-site --help",
-        "collection-agent-site;other",
-        "collection-agent-site\n",
-        "collection-agent-site-",
-        "collection-agent-site--flash",
-        "collection-agent-site-flash-",
-        "collection-agent-site-Flash",
-        "collection-agent-site-a_b",
-        "collection-agent-site-a.b",
-        "collection-agent-site-９",
-        "collection-agent-site-" + "a" * 59,
-    ],
-)
-def test_invalid_gateway_rejected_before_ssh_or_file_io(monkeypatch, tmp_path, gateway):
+def test_invalid_deployment_rejected_before_ssh_or_file_io(
+    monkeypatch, tmp_path, invalid
+):
     monkeypatch.setattr(
         "collection_daemon.gateway.ssh", lambda *args: pytest.fail("SSH called")
     )
-    client = Client({"ssh": "shared", "gateway": gateway})
+    client = Client(
+        dict({"ssh": "shared", "backend": "slurm", "root": str(tmp_path)}, **invalid)
+    )
     dest = tmp_path / "data"
-    with pytest.raises(ValueError, match="invalid site gateway"):
+    with pytest.raises(ValueError):
         client.call("retrieve", {}, dest)
     assert not dest.exists()
 

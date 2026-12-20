@@ -20,6 +20,18 @@ def install(tmp_path, command):
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         (tmp_path / f"{package}.py").write_text("raise AssertionError('unsafe import')")
+    if command == "collection-daemon":
+        shutil.copytree(
+            source / "collection_agent",
+            release / "collection_agent",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        for filename in (
+            "collection-agent",
+            "collection-worker.sh",
+            "allocated-devices.py",
+        ):
+            shutil.copy2(source / filename, release / filename)
     shutil.copy2(source / command, release / command)
     return release
 
@@ -63,17 +75,17 @@ def test_standalone_entry_point(tmp_path, command, subcommand):
     assert not list(release.rglob("*.pyc"))
 
 
-def test_separate_runner_and_site_releases_exchange_capacity(tmp_path, sock):
+def test_runner_installs_agent_on_an_empty_site_before_querying_capacity(
+    tmp_path, sock
+):
     from conftest import executable
     from test_daemon_delivery import answers, until
     from test_daemon_placement import node
 
     runner = install(tmp_path, "collection-daemon")
-    site = install(tmp_path, "collection-agent")
-    settings = tmp_path / "site.json"
-    settings.write_text(
-        json.dumps(dict(root=str(tmp_path / "jobs"), backend="slurm", nodes=["node1"]))
-    )
+    site = tmp_path / "site"
+    site.mkdir()
+    root = site / "private jobs"
     config = tmp_path / "daemon.json"
     config.write_text(
         json.dumps(
@@ -85,7 +97,11 @@ def test_separate_runner_and_site_releases_exchange_capacity(tmp_path, sock):
                 default_site="cluster",
                 sites={
                     "cluster": dict(
-                        ssh="login", nodes=["node1"], features=["placement"]
+                        ssh="login",
+                        root=str(root),
+                        backend="slurm",
+                        nodes=["node1"],
+                        features=["placement"],
                     )
                 },
             )
@@ -95,10 +111,11 @@ def test_separate_runner_and_site_releases_exchange_capacity(tmp_path, sock):
     executable(
         runner / "ssh",
         f'''while test "$#" -gt 2; do shift; done
-test "$1" = login && test "$2" = collection-agent-site || exit 97
+test "$1" = login || exit 97
+cd "{site}"
 unset SIMOPUS_COLLECTION_SOCKET
 export PATH="{site}:$SYSTEM_PATH"
-exec collection-agent serve "{settings}"''',
+exec /bin/sh -c "$2"''',
     )
     executable(site / "squeue", "exit 0")
     executable(site / "scontrol", f"echo '{node(1, gpus=3)}'")
@@ -113,6 +130,7 @@ exec collection-agent serve "{settings}"''',
         try:
             until(lambda: answers(sock) or service.poll() is not None)
             assert service.poll() is None
+            assert not root.exists()
             result = subprocess.check_output(
                 ["collection-daemon", "nodes", "cluster", "--json"],
                 cwd=tmp_path,
@@ -121,6 +139,19 @@ exec collection-agent serve "{settings}"''',
             )
             [row] = json.loads(result)["nodes"]
             assert row["node"] == "node1" and row["capacity"]["gpus"] == 5
+            [release] = (root / "agents").iterdir()
+            assert json.loads((release / "site.json").read_text()) == dict(
+                root=str(root), backend="slurm", nodes=["node1"]
+            )
+            assert not (site / "collection-daemon").exists()
+            for subcommand in ("serve", "work", "prime-models", "attest"):
+                help_text = subprocess.check_output(
+                    [release / "collection-agent", subcommand, "--help"],
+                    cwd=site,
+                    env={"PATH": env["SYSTEM_PATH"]},
+                    text=True,
+                )
+                assert help_text.startswith(f"usage: collection-agent {subcommand} ")
         finally:
             service.terminate()
             service.wait(timeout=10)

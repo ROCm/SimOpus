@@ -40,7 +40,7 @@ def test_unsent_attempt_is_withdrawn_behind_an_older_one_that_cannot_reach_the_s
 ):
     """The oldest attempt of an unreachable site must not hide later local work."""
     start, site, *_ = station
-    daemon = start(sites={"test": dict(ssh="gateway", nodes=site["nodes"])})
+    daemon = start(sites={"test": dict(site, ssh="gateway")})
 
     def gateway(self, action, payload, path=None):
         if action == "describe":

@@ -15,7 +15,7 @@ def parser():
     top = argparse.ArgumentParser(prog="collection-agent", description=__doc__)
     sub = top.add_subparsers(dest="command", required=True)
     for cmd, help_text in (
-        ("serve", "handle one restricted SSH gateway request"),
+        ("serve", "handle one site request from the daemon"),
         ("work", "run the assigned attempt on a compute node"),
         ("prime-models", "hash reviewed model replicas at this site"),
     ):
@@ -36,7 +36,12 @@ def main():
     cmd = args.pop("command")
     if cmd in ("work", "serve"):
         signal.signal(signal.SIGTERM, terminate_command)
-    cfg = read(args.pop("settings"))
+    settings = args.pop("settings")
+    cfg = read(settings)
+    release = settings.resolve().parent
+    cfg.setdefault("worker", str(release / "collection-worker.sh"))
+    if cfg.get("backend") == "direct" and cfg.get("isolated") is False:
+        cfg.setdefault("idle_check", str(release / "allocated-devices"))
     if cmd == "serve":
         return serve(cfg)
     if cmd == "prime-models":

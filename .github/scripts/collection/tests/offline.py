@@ -76,4 +76,8 @@ def enable():
 
 if __name__ == "__main__":
     enable()
+    if sys.argv[1:3] == ["collection_agent", "serve"]:
+        from collection_daemon.bootstrap import REQUEST
+
+        assert sys.stdin.buffer.readline() == REQUEST
     runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)

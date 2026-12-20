@@ -4,10 +4,9 @@ Run `collection-daemon` on the machine hosting the GitHub Actions runners.
 The runners share the daemon through a private Unix socket. It pins a SimOpus
 revision, prepares a bundle, schedules tasks and keeps each PerfDB until delivery.
 
-Run `collection-agent` at each collection site. The daemon sends requests
-over SSH to the site's gateway. The agent submits and monitors Slurm jobs
-or starts direct workers. The site's workers prepare models and run the
-collector on the assigned machines.
+The daemon deploys and invokes `collection-agent` at each collection site.
+The agent submits and monitors Slurm jobs or starts direct workers. Workers
+prepare models and run the collector on the assigned machines.
 
 ## Trust and access
 
@@ -46,39 +45,91 @@ the job's reach.
 
 ## Install
 
-Install the following files from the same reviewed revision in a new
-release directory on each host. Keep the executable bits and put the
-directory on `PATH`. Both commands use Python 3.12 and GNU `env`. They
-load the adjacent Python packages in isolated mode.
+Install one reviewed release on the **runner host**. The daemon deploys
+`collection-agent` automatically on first contact with each site. The site
+needs no checkout, preinstalled agent, launcher links or deployment service.
 
-| Host | Files and directories under this directory | Check outside the checkout |
-| --- | --- | --- |
-| Runner host | `collection-daemon`, `collection_daemon/`, `collection_shared/` | `collection-daemon --help` |
-| Site gateway and compute nodes | `collection-agent`, `collection_agent/`, `collection_shared/`, `collection-worker.sh`, `allocated-devices.py` for ROCm Slurm sites | `collection-agent --help` |
+Keep the following files together in a read-only directory outside the
+Actions checkout. Preserve the executable bits, put the directory on
+`PATH` and check `collection-daemon --help` outside the repository.
 
-Keep settings, keys and writable data outside the release. Mount the runner
-release read-only and grant runners access to the client socket. Keep site
-credentials and the model cache at the site. When a runner host also serves
-as a local site, install both sets of files there. An SSH site needs no
-access to the daemon socket or scheduler database.
+| Role | Files in the runner release |
+| --- | --- |
+| Service, client and isolated tools | `collection-daemon`, `collection_daemon/`, `collection_shared/` |
+| Site code the daemon packages for deployment | `collection-agent`, `collection_agent/`, `collection-worker.sh`, `allocated-devices.py` |
 
-When upgrading, pause dispatch and let submitted attempts finish before
-switching releases. The agent identifies Slurm attempts by their
-`collection-agent-<attempt>` comment. Update the runner host, site releases,
-SSH forced commands, launcher links and sandbox commands together. Use
-`--config` to select the existing configuration and set `data` and `socket`
-explicitly to retain existing paths. Check that `SIMOPUS_COLLECTION_SOCKET`
-on each runner matches the configured socket before resuming dispatch.
-
-Docker sites and sandboxes require Docker CLI 20.10.0 or later. Its
+Python 3.12 must be available as `python3` on the runner, site login host
+and compute nodes. The launchers use GNU `env`. Docker sites and sandboxes
+require Docker CLI 20.10.0 or later. Its
 [`rm --force` command](https://github.com/docker/cli/commit/9a071a993a)
 succeeds even when automatic removal has already deleted the container.
+
+### Automatic site deployment
+
+Define each site in the daemon's private `sites` map. For example, this entry
+lets `collection-daemon nodes cluster --json` deploy the agent and query
+Slurm capacity without submitting work. Configure the approved images and
+measurement policies in [Site settings](#site-settings) before collecting.
+
+```json
+{
+  "cluster": {
+    "ssh": "cluster-login",
+    "ssh_config": "/etc/collection-daemon/ssh_config",
+    "backend": "slurm",
+    "root": "/shared/collection/cluster",
+    "scratch": "/local/collection",
+    "nodes": ["node1", "node2"],
+    "features": ["placement"]
+  }
+}
+```
+
+- Give the daemon a dedicated SSH identity with a known host key and permission
+  to run Python as the site account. The account must be able to create or
+  write its private `root`. On Slurm this path must be executable and visible
+  at the same absolute path from the login host and every compute node.
+  Give sites sharing a login separate roots.
+- Protect this identity as code deployment access. Keep SSH keys and the
+  daemon configuration out of workflow jobs, builders and mergers. The
+  daemon disables SSH forwarding and requires strict host key checking.
+  A key forced to run only a previously installed agent cannot bootstrap a
+  site. The daemon never edits SSH authorization.
+- Store credentials, including the Hugging Face token, in the site account's
+  own credential stores. The daemon serializes the site policy into a private
+  `site.json`. Keep secrets out of this policy. Workers use the site's model
+  mounts and container runtime. The site needs no access to the daemon
+  socket or scheduler database.
+
+The daemon builds a Python application from its installed agent and shared
+modules. The requested Git revision and job bundle cannot select this code.
+A digest identifies the application, launcher, device helper and site policy.
+Before each request the daemon checks that release on the site. A missing
+or damaged release triggers an upload. The site checks the file contents,
+modes and agent startup in a private staging directory, then publishes the
+complete directory under `root/agents/<digest>`. Concurrent calls can share
+the same release. A matching release needs no upload.
+
+To upgrade, restart the service on the runner host with the new reviewed
+release or site settings. The next site call deploys any changed files as a
+new release. Slurm and direct workers keep the release selected at submission.
+Keep old releases while jobs can still use them. The daemon leaves receipts,
+logs, model caches and PerfDBs outside release directories. A failed install
+leaves earlier versions available to their workers and blocks the new
+request until a later contact succeeds.
+
+When migrating a manual installation, pause dispatch and finish existing
+attempts first. Preserve the old site `root` and move its policy into the
+corresponding daemon entry. Omit `gateway` and `worker` on SSH sites. Set
+`data` and `socket` explicitly to retain existing paths and match the runner's
+`SIMOPUS_COLLECTION_SOCKET` to the configured socket. The agent identifies
+Slurm attempts by their `collection-agent-<attempt>` comment.
 
 ## Daemon settings
 
 Run `collection-daemon serve --config /etc/collection-daemon/daemon.json`
 under a service manager. Use absolute paths in JSON settings. Each site
-entry either contains the local site's settings or selects an SSH gateway.
+entry contains its [site settings](#site-settings) and the SSH route when remote.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
@@ -106,16 +157,15 @@ entry either contains the local site's settings or selects an SSH gateway.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `ssh` | Local site | SSH alias for a remote gateway |
-| `ssh_config` | OpenSSH defaults | Absolute path to the client configuration with a restricted key and known host |
-| `gateway` | `collection-agent-site` | Only command the SSH key should accept |
+| `ssh` | Local site | SSH alias for the site login host |
+| `ssh_config` | OpenSSH defaults | Absolute path to the daemon's client configuration with a dedicated deployment key and known host |
 | `transfer_timeout` | 300 seconds | SSH bundle upload or result download timeout |
-| `nodes` | No named placement | Permitted explicit node requests. Match the site's list |
-| `gpu` | Site's own setting | GPU model the site measures. An SSH entry can state it too. The daemon then keeps requests and tasks for another model away from the site |
+| `nodes` | No named placement | Permitted explicit node requests and placement inventory |
+| `gpu` | Required for measurement | GPU model the site measures. The daemon keeps requests and tasks for other models away from the site |
 | `framework`, `image` | `defaults` | Framework version and container image the site measures with. A direct input takes them, and the `gpu`, where the request and the plan name none. State all three for a site that measures another GPU model than `defaults` name |
 | `features` | Empty | List of supported request features |
 | `direct`, `resources` | Disabled | Feature names for submitted configs or plans and batch resource overrides |
-| `placement` | Disabled | Slurm feature for live resource queries, cache preferences and node controls. Requires matching `nodes` inventories and a gateway that supports `capacity` |
+| `placement` | Disabled | Slurm feature for live resource queries, cache preferences and node controls. Requires a `nodes` inventory and Slurm capacity queries |
 | `max_in_flight` | Unlimited | Maximum active attempts at this site |
 | `interval` | Every round | Minimum seconds between site reconciliation passes |
 
@@ -178,22 +228,17 @@ image. On a cold node the host needs registry access and space in its local
 image store. The builder, merger, collector and verifier still run with
 `--network=none`. A pull failure cannot select a different image or tag.
 
-Link `current` to the release. Place `site.json` and a link to
-`current/collection-worker.sh` together in the site directory. For ROCm
-Slurm allocations link `allocated-devices` there to
-`current/allocated-devices.py`. Slurm runs a spooled launcher in this
-directory. It puts the site's trusted `bin` first on the search path before
-mapping devices. A forced SSH command should check the requested gateway
-name and run `collection-agent serve` with the absolute path to `site.json`.
-The default gateway name is `collection-agent-site`. For multiple sites on
-one host, append a suffix such as `-primary` and map each allowed name to
-its own settings file.
+Put these settings directly in the site's entry in the daemon configuration.
+The daemon generates the site's private settings file during
+[deployment](#automatic-site-deployment). Slurm runs its spooled launcher
+in the selected release directory. Both backends write the worker log in
+the attempt directory.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `backend` | Required | `direct` or `slurm` |
-| `root`, `scratch` | Required | Durable bundles and receipts, and writable attempt workspace |
-| `worker` | Required | Absolute path to the launcher link |
+| `root`, `scratch` | Required | Canonical absolute site directory owned by the account with no group or other write access, and writable attempt workspace |
+| `worker` | Deployed launcher | Only a co-located site can specify an absolute custom launcher and use the in-process site adapter |
 | `nodes` | No named placement | Allowlist for named placements and inventory for the daemon when `placement` is enabled |
 | `gpu`, `gpu_count` | Required GPU class, no Slurm capacity check | GPU product and available count. Direct sites require both |
 | `images` | Empty | Approved execution images pinned by digest |
@@ -256,7 +301,7 @@ Both caches contribute to the scheduler's hints.
 | --- | --- | --- |
 | `isolated` | Required | True on a dedicated machine, false on a machine shared with other users |
 | `direct_node`, `devices` | Required on both | Local node identifier and list of assigned device paths |
-| `idle_check` | Required on shared sites only | Absolute path to an executable that receives the selected device paths |
+| `idle_check` | Deployed device helper on shared direct sites | Optional absolute path to a site executable that receives the selected device paths |
 | `minutes` | No limit | Wall time of one collection. Verification has a two-minute cap |
 
 A shared site requires Docker for measurement and recovery, `/dev/kfd`
@@ -343,12 +388,13 @@ takes one config, full plan or approved profile and a source revision.
 | `builder`, `merger` | One invocation | Build a bundle or merge databases inside isolation |
 | `sandbox` | Explicit role | Launch the supplied offline Docker builder or merger |
 
-Run `collection-agent COMMAND --help` for site commands. The agent reads
-local settings and works independently of the daemon socket.
+Run `./collection-agent COMMAND --help` in the site release directory for
+operator commands. Use its adjacent `site.json` as the settings argument.
+The agent works independently of the daemon socket.
 
 | Site command | Scope | Meaning |
 | --- | --- | --- |
-| `collection-agent serve` | One request | Serve the restricted SSH gateway on standard input and output |
+| `collection-agent serve` | One request | Handle one daemon request on standard input and output |
 | `collection-agent work` | Named attempt | Execute the site's assigned work under the launcher |
 | `collection-agent prime-models` | All configured mounts | Hash reviewed replicas before a job |
 | `collection-agent attest` | Explicit decision and evidence | Record verified non-submission or loss after checking the scheduler and scratch |
@@ -639,8 +685,8 @@ one. The job runs the SimOpus CLI of the checked-out commit with
 SimOpus depends on. With a daemon it needs no GPU and no framework.
 
 The three manual controls run the installed client without inputs. Install
-the matching client and daemon release before using them. Update direct
-workers to pick up cancellation during checkpoint preparation.
+the matching client and daemon release on the runner host. The daemon
+deploys the corresponding agent before starting new workers.
 
 | Workflow | Installed command |
 | --- | --- |

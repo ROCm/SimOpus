@@ -35,7 +35,7 @@ def native_site(lab, tmp_path, monkeypatch, backend):
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
     release = Path(__file__).resolve().parents[1]
     shutil.copy2(release / "collection-worker.sh", worker)
-    (tmp_path / "current").symlink_to(release, target_is_directory=True)
+    (tmp_path / "collection-agent").symlink_to(release / "collection-agent")
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
     return cfg, s, rev
 
@@ -558,7 +558,7 @@ test -f {tmp_path}/available
 def test_batch_mapper_uses_the_site_interpreter_before_the_worker(tmp_path):
     release = Path(__file__).resolve().parents[1]
     (tmp_path / "bin").mkdir()
-    (tmp_path / "current").symlink_to(release)
+    (tmp_path / "collection-agent").symlink_to(release / "collection-agent")
     executable(
         tmp_path / "bin/python3",
         f"""

@@ -1,7 +1,6 @@
 """Daemon settings: where its files live, which sites exist and which is the default.
 
-Scheduler type, partitions, images and model mounts stay in each site's own
-private settings. The Daemon knows a site by its alias and its entry.
+The daemon deploys each site's private policy alongside the trusted agent.
 """
 
 import re
@@ -10,6 +9,7 @@ from pathlib import Path
 from collection_shared.common import name, read, require
 from collection_shared.settings import check_site_options
 
+from . import deployment
 from .gateway import Client
 from .isolated import CLEANUP_SECONDS
 
@@ -52,6 +52,8 @@ def load(path):
         name(alias)
         require(isinstance(site, dict), "invalid site entry")
         check_site_options(site)
+        if deployment.managed(site):
+            deployment.check_policy(site)
         features = site.get("features", [])
         require(
             isinstance(features, list) and set(features) <= FEATURES,
@@ -75,7 +77,7 @@ def load(path):
             require(
                 site.get("nodes")
                 and len(site["nodes"]) == len(set(site["nodes"]))
-                and ("ssh" in site or site.get("backend") == "slurm"),
+                and site.get("backend") == "slurm",
                 "placement requires a Slurm site with a node inventory",
             )
     require(cfg.get("default_site") in sites, "default_site is not a configured site")
@@ -183,7 +185,7 @@ class Paths:
 
 
 class Sites:
-    """The existing site adapter: an in-process site without `ssh`, a gateway with it."""
+    """Select a private site policy by alias and keep daemon controls local."""
 
     def __init__(self, cfg):
         self.cfg = cfg

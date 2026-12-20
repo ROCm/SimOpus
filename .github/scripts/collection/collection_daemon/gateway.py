@@ -1,13 +1,15 @@
-"""Call a site through its restricted SSH gateway or a co-located agent."""
+"""Call the site agent over SSH or on the daemon host."""
 
 import json
-import re
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from collection_shared.common import encode, name, require
+
+from . import bootstrap, deployment
 
 
 def ssh(endpoint, command):
@@ -34,9 +36,9 @@ def ssh(endpoint, command):
     return [*options, name(endpoint["ssh"]), command]
 
 
-def send(cmd, message, file, *, timeout=300):
+def send(cmd, data, file, *, timeout=300):
     with tempfile.TemporaryFile() as stdin:
-        stdin.write(encode(message))
+        stdin.write(data)
         with file.open("rb") as src:
             shutil.copyfileobj(src, stdin)
         stdin.seek(0)
@@ -45,7 +47,7 @@ def send(cmd, message, file, *, timeout=300):
             cmd,
             stdin=stdin,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             timeout=timeout,
             check=True,
         ).stdout
@@ -58,8 +60,8 @@ class Client:
     def call(self, action, payload, path=None):
         upload = action == "submit-bundle"
         require(path is None or upload or action == "retrieve", "invalid transfer")
-        if "ssh" not in self.config:
-            # A runner can also host a site. Only that deployment needs both packages.
+        if not deployment.managed(self.config):
+            # A runner can also host a site with a local worker.
             from collection_agent.site import Site
 
             site = Site(self.config)
@@ -70,25 +72,57 @@ class Client:
                 with path.open("wb") as f:
                     return site.retrieve(payload, f)
             return site.request(action, payload)
-        gateway = self.config.get("gateway", "collection-agent-site")
-        require(
-            isinstance(gateway, str)
-            and len(gateway) <= 80
-            and re.fullmatch(r"collection-agent-site(?:-[a-z0-9]+)*", gateway),
-            "invalid site gateway",
-        )
-        cmd = ssh(self.config, gateway)
+
+        try:
+            return self.agent_call(action, payload, path)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            # Keep the inline bootstrap and private paths out of exception text.
+            error.cmd = ["collection-agent", action]
+            raise
+
+    def agent_call(self, action, payload, path):
+        release = deployment.Release(self.config)
+        remote = "ssh" in self.config
+
+        def command(operation):
+            args = release.command(operation, remote)
+            return ssh(self.config, args) if remote else args
+
+        try:
+            return self.exchange(command("serve"), action, payload, path)
+        except subprocess.CalledProcessError as error:
+            # Only the bootstrap can request installation before the RPC.
+            # A lost reply must never replay an operation such as submit.
+            if error.returncode != os.EX_CONFIG or not (error.stderr or b"").endswith(
+                bootstrap.MISSING
+            ):
+                raise
+        release.publish(command("install"))
+        return self.exchange(command("serve"), action, payload, path)
+
+    def exchange(self, cmd, action, payload, path):
         # A large PerfDB over a slow link can need more than the default.
         transfer = self.config.get("transfer_timeout", 300)
         require(type(transfer) is int and transfer > 0, "invalid transfer_timeout")
-        if upload:
-            return json.loads(send(cmd, [action, payload], path, timeout=transfer))
-        data = encode([action, payload])
+        data = bootstrap.REQUEST + encode([action, payload])
+        if action == "submit-bundle":
+            return json.loads(send(cmd, data, path, timeout=transfer))
         if path:
             with path.open("wb") as f:
-                subprocess.run(cmd, input=data, stdout=f, check=True, timeout=transfer)
+                subprocess.run(
+                    cmd,
+                    input=data,
+                    stdout=f,
+                    stderr=subprocess.PIPE,
+                    check=True,
+                    timeout=transfer,
+                )
         else:
             # A recovery may need to finish the post-collection model check.
             checks_models = action == "recover" and payload.get("models")
             timeout = 300 if action == "submit" or checks_models else 100
-            return json.loads(subprocess.check_output(cmd, input=data, timeout=timeout))
+            return json.loads(
+                subprocess.check_output(
+                    cmd, input=data, stderr=subprocess.PIPE, timeout=timeout
+                )
+            )

@@ -23,7 +23,7 @@ def test_native_resource_arguments(monkeypatch, mem, minutes):
         return "42"
 
     monkeypatch.setattr(batch, "native", native)
-    assert batch.submit_batch(settings, INTENT) == "42"
+    assert batch.submit_batch(settings, INTENT, "/worker.log") == "42"
     (options,) = submissions
     assert options.count("--no-requeue") == 1
     assert f"--mem={mem}" in options

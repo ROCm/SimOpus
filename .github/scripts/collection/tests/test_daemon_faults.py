@@ -941,7 +941,7 @@ def gateway(site, tmp_path, monkeypatch):
     monkeypatch.setenv(
         "PATH", f"{tmp_path / 'gateway'}{os.pathsep}{os.environ['PATH']}"
     )
-    return {"ssh": "gateway", "nodes": site["nodes"]}, down
+    return dict(site, ssh="gateway"), down
 
 
 def test_site_behind_the_ssh_gateway_behaves_like_a_local_one(
@@ -1207,7 +1207,7 @@ def test_restart_recovers_job_by_name_and_cancels_that_job(
     )
     assert queue.calls("scancel") == ["300"]
     assert queue.calls("sbatch") == [
-        f"--parsable --no-requeue --export=NONE --chdir=/ --job-name=pc-{aid} --comment=collection-agent-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
+        f"--parsable --no-requeue --export=NONE --chdir=/ --output={folder}/worker.log --job-name=pc-{aid} --comment=collection-agent-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
     ]
     assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%k|%T"]
 

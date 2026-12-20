@@ -213,7 +213,12 @@ def gateway(cfg, site, tmp_path, monkeypatch, ssh):
             tmp_path / "ssh",
             f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
         )
-        cfg["sites"]["test"] = {"ssh": "gateway", "nodes": site["nodes"]}
+        cfg["sites"]["test"] = dict(
+            ssh="gateway",
+            backend=site["backend"],
+            root=site["root"],
+            nodes=site["nodes"],
+        )
 
 
 def local(bundle, part, scratch, output):

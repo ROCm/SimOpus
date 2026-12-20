@@ -423,7 +423,7 @@ def cpu_set(value):
     return cpus
 
 
-def submit_batch(config, intent):
+def submit_batch(config, intent, log):
     flags = batch_options(config, intent)
     args = [config["worker"], intent["attempt"]]
     job = native(
@@ -433,6 +433,7 @@ def submit_batch(config, intent):
             "--no-requeue",
             "--export=NONE",
             f"--chdir={Path(config['worker']).parent}",
+            f"--output={log}",
             *flags,
             *args,
         ]

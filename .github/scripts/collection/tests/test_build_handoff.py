@@ -56,7 +56,7 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
         f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
-    c = Client({"ssh": "second"})
+    c = Client(dict(mirror, ssh="second"))
     broken = tmp_path / "truncated"
     broken.write_bytes(archive.read_bytes()[:-1])
     assert c.call("submit-bundle", intent, broken)["state"] == "UNKNOWN"
