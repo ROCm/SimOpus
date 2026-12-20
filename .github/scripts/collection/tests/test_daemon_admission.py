@@ -536,7 +536,9 @@ def test_bundle_staged_after_admission_is_picked_up(station):
     tip = git(source, "rev-parse", "dev")
     given = dict(TINY, simopus_revision="dev", request="r1")
     assert daemon.handler.submit(given)["revision"] == tip
-    daemon.round()
+    for _ in range(4):
+        daemon.planning.clear()
+        daemon.plan()
     waiting = daemon.handler.status("r1")
     assert waiting["status"] == "PLANNING" and "staged" in waiting["detail"]
     # The branch is deleted. The request keeps the commit it was given.
@@ -869,6 +871,80 @@ def builder(monkeypatch, plans):
         planner, "receive", lambda stream, package, archive: archive.write_bytes(b"-")
     )
     return asked
+
+
+def test_repeated_build_failure_survives_restart_and_ends_workflow_wait(
+    station, sock, tmp_path, monkeypatch, capsys
+):
+    from test_daemon_delivery import cli, serving, waited
+
+    start, site, *_ = station
+    settings = dict(
+        socket=sock,
+        sites={"test": dict(site, features=["direct"], **MEASURED["test"])},
+        isolation={"builder": ["sh", "-c", "echo private-build-error >&2; exit 1"]},
+    )
+    daemon = start(**settings)
+    daemon.handler.submit(JOB | {"request": "r1"})
+    for _ in range(2):
+        daemon.plan()
+        assert daemon.handler.status("r1")["status"] == "PLANNING"
+        assert daemon.handler.failures("r1")["failures"] == []
+        daemon.store.close()
+        daemon = start(**settings)
+
+    daemon.plan()
+    status = daemon.handler.status("r1")
+    assert status["status"] == "NEEDS_ATTENTION" and not status["tasks"]
+    assert not daemon.planning
+    with serving(daemon):
+        assert cli(sock, "failures", "r1") == 0
+        assert "private-build-error" in capsys.readouterr().out
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        code, shown, output, summary = waited(
+            sock, "r1", monkeypatch, tmp_path, timeout=1
+        )
+        assert (code, output) == (1, "status=NEEDS_ATTENTION\n")
+        for text in (shown, summary):
+            assert "collection-daemon failures r1" in text
+            assert "private-build-error" not in text
+
+    # The failed request is pinned. After a repair, use a new request ID.
+    asked = builder(monkeypatch, {"mi325x"})
+    assert daemon.handler.submit(JOB | {"request": "r1"})["status"] == "NEEDS_ATTENTION"
+    daemon.handler.submit(JOB | {"request": "r2"})
+    daemon.plan()
+    assert daemon.handler.status("r2")["status"] == "ACTIVE"
+    assert asked == ["mi325x"]
+
+
+def test_builder_can_recover_before_the_alert_and_resets_failures(
+    station, tmp_path, monkeypatch
+):
+    daemon = two_platforms(station, tmp_path)
+    daemon.handler.submit(JOB | {"request": "r1"})
+    pack = daemon.paths.pack(resolved(daemon)["source_pack"]["digest"])
+    saved = pack.rename(tmp_path / "source.pack")
+    for _ in range(4):
+        daemon.planning.clear()
+        daemon.plan()
+    assert daemon.store.get_request("r1")["failures"] == 0
+    saved.rename(pack)
+    for count, command in enumerate((["true"], ["echo", "{}"]), start=1):
+        # An empty response and then an incomplete one during a restart.
+        daemon.cfg["isolation"] = {"builder": command}
+        daemon.planning.clear()
+        daemon.plan()
+        assert daemon.store.get_request("r1")["failures"] == count
+    builder(monkeypatch, {"mi325x"})
+    daemon.planning.clear()
+    daemon.plan()
+    request = daemon.store.get_request("r1")
+    assert (request["status"], request["failures"], request["detail"]) == (
+        "ACTIVE",
+        0,
+        None,
+    )
 
 
 def test_input_that_names_no_site_goes_to_the_first_site_that_can_plan_it(

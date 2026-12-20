@@ -16,6 +16,7 @@ from shared.common import matches, name, publish, receive, require
 
 from .build import checkpoint_needs
 from .isolated import Unavailable, exchange
+from .store import ALERT_AFTER
 
 
 class Waiting(Exception):
@@ -89,11 +90,10 @@ class Planner:
                     archive = Path(tmp) / "package.tar"
                     receive(stream, package, archive)
                     publish(self.paths.bundle(meta["bundle"]), archive)
-            except Unavailable as error:
-                raise Waiting(str(error)) from error
             except (ValueError, KeyError, TypeError) as error:
-                # An unreadable answer says nothing about the request.
-                raise Waiting(f"isolated builder answer rejected: {error}") from error
+                raise Unavailable(
+                    f"isolated builder answer rejected: {error}"
+                ) from error
         return meta, package
 
     def tasks(self, request, meta):
@@ -150,16 +150,24 @@ class Planner:
             else:
                 meta, package = self.staged(resolved), None
             tasks = self.tasks(request, meta)
-        except (Waiting, ValueError, KeyError, TypeError) as waiting:
-            # A description that cannot be read is no verdict on the input either.
+            prepared = {k: meta[k] for k in ("bundle", "image", "gpu", "framework")}
+        except (Waiting, OSError, ValueError, KeyError, TypeError) as error:
+            # A missing source pack or a profile not yet staged can arrive later.
+            # Persist consecutive build failures across restarts, then clear the
+            # count before the aggregator takes ownership of it.
+            building = "recipe" in resolved and not isinstance(error, Waiting)
+            failures = request["failures"] + 1 if building else 0
             reason = (
-                str(waiting)
-                if isinstance(waiting, Waiting)
-                else f"bundle description rejected: {waiting}"
-            )[:500]
-            if request["detail"] != reason:
-                self.store.save_request(dict(request, detail=reason))
-            return False
+                str(error)
+                if isinstance(error, (Waiting, OSError))
+                else f"bundle description rejected: {error}"
+            )[:2000]
+            if failures != request["failures"] or reason != request["detail"]:
+                status = "NEEDS_ATTENTION" if failures >= ALERT_AFTER else "PLANNING"
+                self.store.save_request(
+                    dict(request, status=status, failures=failures, detail=reason)
+                )
+            return failures >= ALERT_AFTER
         except Invalid as invalid:
             refused = [*resolved.get("refused", []), f"{resolved['site']}: {invalid}"]
             if others := resolved.get("alternatives"):
@@ -169,21 +177,23 @@ class Planner:
                 moved = dict(resolved, refused=refused, alternatives=rest) | chosen
                 note = f"site {resolved['site']} cannot plan this input, trying site {chosen['site']}"
                 return self.plan(
-                    self.store.save_request(dict(request, resolved=moved, detail=note))
+                    self.store.save_request(
+                        dict(request, resolved=moved, detail=note, failures=0)
+                    )
                 )
             detail = str(invalid) if len(refused) == 1 else "; ".join(refused)
             self.store.save_request(
                 dict(request, status="NEEDS_ATTENTION", detail=detail[:2000])
             )
             return True
-        resolved = dict(resolved)
-        resolved.update({k: meta[k] for k in ("bundle", "image", "gpu", "framework")})
+        resolved = resolved | prepared
         resolved["wheel"] = meta.get("wheel")
         resolved["models"] = meta.get("models", {})
         resolved["snapshots"] = meta.get("snapshots", {})
         if package:
             resolved["package"] = package
         self.store.add_tasks(
-            dict(request, resolved=resolved, status="ACTIVE", detail=None), tasks
+            dict(request, resolved=resolved, status="ACTIVE", detail=None, failures=0),
+            tasks,
         )
         return True
