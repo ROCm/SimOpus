@@ -4,12 +4,9 @@ on:
   pull_request:
     paths:
       - .github/scripts/collection/**
-      - .github/config/collector/**
-      - .github/workflows/collect-dashboard*.yml
       - .github/workflows/collect.yml
-      - .github/workflows/collect-cancel.yml
-      - .github/workflows/collect-gemm.yml
-      - .github/workflows/collect-sites.yml
+      - .github/workflows/collect-*.yml
+      - .github/workflows/collection-daemon-*.yml
       - .github/workflows/collection-tests.yml
 
 permissions:

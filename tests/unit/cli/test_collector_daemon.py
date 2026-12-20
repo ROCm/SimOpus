@@ -12,7 +12,7 @@ import pytest
 
 import simopus
 from simopus.cli import main
-from simopus.cli.collector import daemon
+from simopus.cli.collector import commands
 from simopus.cli.collector.jobs import workflow
 
 SOCKET = "SIMOPUS_COLLECTION_SOCKET"
@@ -22,7 +22,7 @@ SOCKET = "SIMOPUS_COLLECTION_SOCKET"
 def client(tmp_path, monkeypatch):
     """A stand-in for the Daemon's client, which records how it was called."""
     calls = tmp_path / "calls"
-    script = tmp_path / "bin" / "simopus-collection-daemon"
+    script = tmp_path / "bin" / "collection-daemon"
     script.parent.mkdir()
     script.write_text(
         '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$CALLS"\nexit "${STATUS:-0}"\n',
@@ -51,7 +51,7 @@ def local(monkeypatch):
 def test_collection_goes_to_the_daemon_with_its_options_and_commit(
     client, local, monkeypatch
 ):
-    monkeypatch.setattr(daemon, "__revision__", "a" * 40)
+    monkeypatch.setattr(commands, "__revision__", "a" * 40)
     monkeypatch.setenv("STATUS", "0")
     options = ["--config", "job.yaml", "--perfdb-dir", "out"]
     assert main(["collector", "--run", *options]) == 0
@@ -66,7 +66,7 @@ def test_collection_goes_to_the_daemon_with_its_options_and_commit(
 
 
 def test_running_code_names_its_own_commit(client, local):
-    assert daemon.hand_over(["--config", "job.yaml"]) == 0
+    assert main(["collector", "--run", "--config", "job.yaml"]) == 0
     called = client.read_text().splitlines()
     if simopus.__revision__ is None:
         assert called == ["collector-run", "--", "--config", "job.yaml"]
@@ -113,9 +113,7 @@ def test_command_collects_here_without_the_client(client, local, monkeypatch, ca
     monkeypatch.setenv("PATH", os.defpath)
     assert main(["collector", "--run", "--config", "job.yaml"]) == 0
     assert not client.exists() and local == [["--config", "job.yaml"]]
-    assert "simopus-collection-daemon is not on the search path" in (
-        capsys.readouterr().err
-    )
+    assert "collection-daemon is not on the search path" in capsys.readouterr().err
 
 
 def test_other_actions_never_ask_the_daemon(client, local, capsys):
@@ -140,7 +138,7 @@ while :; do sleep 0.05; done
     ],
 )
 def test_command_that_is_told_to_end_tells_the_client(client, number, told, status):
-    script = client.parent / "bin" / "simopus-collection-daemon"
+    script = client.parent / "bin" / "collection-daemon"
     script.write_text(WAITING, encoding="utf-8")
     command = [sys.executable, "-m", "simopus", "collector", "--run", "--config", "j"]
     with subprocess.Popen(command) as process:
@@ -160,7 +158,7 @@ def test_command_that_is_told_to_end_tells_the_client(client, number, told, stat
 def test_client_that_a_signal_ended_has_the_status_a_shell_reports(
     client, local, monkeypatch
 ):
-    script = client.parent / "bin" / "simopus-collection-daemon"
+    script = client.parent / "bin" / "collection-daemon"
     script.write_text("#!/bin/sh\nkill -KILL $$\n", encoding="utf-8")
     assert main(["collector", "--run", "--config", "job.yaml"]) == 128 + signal.SIGKILL
     assert local == []

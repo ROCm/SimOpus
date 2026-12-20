@@ -13,13 +13,15 @@ import sqlite3
 import sys
 import threading
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from conftest import OFFLINE, container_site, fake_runtime, executable
-from perfctl import worker
-from perfctl.common import digest, publish, read
-from perfctl.site import Client, Site
+from agent import worker
+from agent.site import Site
+from daemon.gateway import Client
+from shared.common import digest, publish, read
+from conftest import OFFLINE, container_site, executable, fake_runtime
 
 TINY = dict(input=dict(kind="profile", name="tiny"), simopus_revision="v1")
 OPEN = (
@@ -141,10 +143,10 @@ class Slurm:
             root / "sbatch",
             f"""[ ! -e {root}/sbatch.down ] || exit 1
 for arg in "$@"; do
-  case "$arg" in --comment=*) comment=${{arg#--comment=}} ;; esac
+  case "$arg" in --job-name=*) label=${{arg#--job-name=}} ;; esac
 done
 job=$((300 + $(ls {root}/jobs | wc -l)))
-echo "$job|$comment|PENDING" > {root}/jobs/$job
+echo "$job|$label|PENDING" > {root}/jobs/$job
 echo "$*" >> {root}/sbatch.calls
 echo "$job\"""",
         )
@@ -168,8 +170,8 @@ echo "$job\"""",
     def set(self, job, state):
         """What accounting reports for a job from now on."""
         path = self.root / "jobs" / str(job)
-        number, comment, _ = path.read_text().strip().split("|")
-        path.write_text(f"{number}|{comment}|{state}\n")
+        number, label, _ = path.read_text().strip().split("|")
+        path.write_text(f"{number}|{label}|{state}\n")
 
     def calls(self, command):
         path = self.root / (command + ".calls")
@@ -935,12 +937,12 @@ def gateway(site, tmp_path, monkeypatch):
     executable(
         tmp_path / "gateway" / "ssh",
         f"[ ! -e {down} ] || exit 255\n"
-        f"exec {sys.executable} {OFFLINE} perfctl serve {settings}",
+        f"exec {sys.executable} {OFFLINE} agent serve {settings}",
     )
     monkeypatch.setenv(
         "PATH", f"{tmp_path / 'gateway'}{os.pathsep}{os.environ['PATH']}"
     )
-    return {"ssh": "gateway", "nodes": site["nodes"]}, down
+    return dict(site, ssh="gateway"), down
 
 
 def test_site_behind_the_ssh_gateway_behaves_like_a_local_one(
@@ -1151,7 +1153,7 @@ def test_malformed_snapshot_ends_in_operator_attention(station, tmp_path, bad_ty
 def test_restart_recovers_job_by_name_and_cancels_that_job(
     station, tmp_path, monkeypatch
 ):
-    import perfctl.site as gateway
+    import agent.site as gateway
 
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
@@ -1190,10 +1192,12 @@ def test_restart_recovers_job_by_name_and_cancels_that_job(
         found["remaining"],
     ) == ("QUEUED", aid, "300", 1, 2)
     assert read(folder / "job.json") == "300"
-    prefix = "-X -n -P -o JobIDRaw,Comment,State"
-    assert queue.calls("sacct") == [
-        f"{prefix} --name pc-{aid} --starttime {intent['submitted']}"
-    ]
+    prefix = "-X -n -P -o JobIDRaw,JobName,State"
+    [call] = queue.calls("sacct")
+    args, start = call.rsplit(" ", 1)
+    assert args == f"{prefix} --name pc-{aid} --starttime"
+    submitted = datetime.fromisoformat(intent["submitted"]).replace(tzinfo=timezone.utc)
+    assert datetime.fromisoformat(start).astimezone(timezone.utc) <= submitted
     assert queue.calls("squeue") == []
     daemon.handler.cancel("r1")
     for _ in range(3):
@@ -1206,9 +1210,9 @@ def test_restart_recovers_job_by_name_and_cancels_that_job(
     )
     assert queue.calls("scancel") == ["300"]
     assert queue.calls("sbatch") == [
-        f"--parsable --no-requeue --export=NONE --chdir=/ --job-name=pc-{aid} --comment=perfctl-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
+        f"--parsable --no-requeue --export=NONE --chdir=/ --output={folder}/worker.log --job-name=pc-{aid} --comment=collection-agent-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
     ]
-    assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%k|%T"]
+    assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%j|%T"]
 
 
 def test_restart_after_transfer_marker_failure_and_loss_of_allocation_scratch(
@@ -1260,8 +1264,8 @@ def test_restart_after_transfer_marker_failure_and_loss_of_allocation_scratch(
     assert after["reason"] == "missing collector report"
     assert folders(site) == [aid] and not read(folder / "failed.json")["retryable"]
     assert len(queue.calls("sbatch")) == 1 and queue.calls("scancel") == []
-    assert queue.calls("sacct") == ["-X -n -P -o JobIDRaw,Comment,State -j 300"] * 3
-    assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%k|%T"]
+    assert queue.calls("sacct") == ["-X -n -P -o JobIDRaw,JobName,State -j 300"] * 3
+    assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%j|%T"]
 
 
 @pytest.mark.parametrize(

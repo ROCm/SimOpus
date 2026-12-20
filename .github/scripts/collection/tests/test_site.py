@@ -1,3 +1,5 @@
+"""Site claims, refusals and recovery of existing measurements."""
+
 import fcntl
 import json
 import shutil
@@ -6,11 +8,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from agent import worker
+from agent.site import Site
 from conftest import staged
-from perfctl import worker
-from perfctl.build import inventory
-from perfctl.common import read
-from perfctl.site import Client, Site
+from daemon.gateway import Client
+from shared.bundle import inventory
+from shared.common import read
 
 
 def queued(lab):
@@ -83,9 +86,12 @@ def test_container_contract(tmp_path, monkeypatch):
         tmp_path, tmp_path / "scratch", meta, ["-m", "simopus"]
     )
     assert "--pull=missing" in command and "--network=none" in command
-    assert meta["image"] in command and "PYTHONPATH=/perfctl/bundle/lib" in command
-    assert f"{tmp_path}:/perfctl/bundle:ro" in command
-    assert f"{tmp_path}/scratch:/perfctl/work:rw" in command
+    assert (
+        meta["image"] in command
+        and "PYTHONPATH=/collection-agent/bundle/lib" in command
+    )
+    assert f"{tmp_path}:/collection-agent/bundle:ro" in command
+    assert f"{tmp_path}/scratch:/collection-agent/work:rw" in command
     assert not any("private" in arg for arg in command)
 
 
@@ -234,3 +240,39 @@ def test_missing_runtime_records_a_nonretryable_site_failure(lab, monkeypatch):
     result = Site(s).work(aid)
     assert result["retryable"] is False and "runtime" in result["reason"]
     assert Site(s).observe(intent)["state"] == "FAILED"
+
+
+def test_stale_submitter_cannot_revive_a_refused_intent(lab):
+    cfg, site, *_ = lab
+    intent = staged(lab)
+    site["profiles"] = []
+    failed = Client(site).call("submit", intent)
+    assert failed == dict(
+        state="FAILED",
+        attempt=intent["attempt"],
+        retryable=False,
+        reason="site rejected submission: unapproved site profile",
+    )
+    # The policy changes again before the first controller saves the reply.
+    site["profiles"] = ["tiny"]
+    assert Client(site).call("submit", intent) == failed
+    assert Client(site).call("observe", intent) == failed
+    assert not (Site(site).folder(intent["attempt"]) / "claimed").exists()
+
+
+def test_concurrent_dispatch_or_existing_claim_prevents_refusal(lab):
+    cfg, settings, *_ = lab
+    intent = staged(lab)
+    site = Site(settings)
+    folder = site.folder(intent["attempt"])
+    folder.mkdir(parents=True)
+    settings["profiles"] = []
+    with (folder / "dispatch.lock").open("a") as busy:
+        fcntl.flock(busy, fcntl.LOCK_EX)
+        assert Client(settings).call("submit", intent)["state"] == "UNKNOWN"
+    settings["profiles"] = ["tiny"]
+    assert site.submit(intent)["state"] == "QUEUED"
+    settings["profiles"] = []
+    assert Client(settings).call("submit", intent)["state"] == "UNKNOWN"
+    assert site.observe(intent)["state"] == "QUEUED"
+    assert not (folder / "rejected.json").exists()

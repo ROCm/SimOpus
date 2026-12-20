@@ -8,15 +8,13 @@ import io
 import json
 import os
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 
 import pytest
-from conftest import git
-from perfctl.common import digest
-from perfctl.site import Site
-from test_upstream import cpu_samples
+from agent.site import Site
+from shared.common import digest
+from conftest import cpu_samples, git
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(
@@ -26,13 +24,11 @@ GEMM = Path(__file__).with_name("gemm.yaml")
 
 
 @pytest.fixture
-def direct(lab, tmp_path, monkeypatch):
+def direct(lab, tmp_path):
     """A Daemon that builds direct inputs in a child process and merges there too."""
-    from simopus_collection_daemon import config
-    from simopus_collection_daemon.daemon import Daemon
+    from daemon import config
+    from daemon.daemon import Daemon
 
-    # Child processes run with a clean environment, including no PYTHONPATH.
-    monkeypatch.chdir(Path(__file__).resolve().parents[1])
     _, site, *_ = lab
     # Serve the isolated commit through a test-only local ref.
     upstream = tmp_path / "upstream"
@@ -43,7 +39,7 @@ def direct(lab, tmp_path, monkeypatch):
     settings.write_text(
         json.dumps(dict(root=str(tmp_path / "builder"), inputs={"models": []}))
     )
-    entry = [sys.executable, "-B", "-m", "perfctl"]
+    entry = str(Path(__file__).resolve().parents[1] / "collection-daemon")
     path = tmp_path / "daemon.json"
     path.write_text(
         json.dumps(
@@ -56,8 +52,8 @@ def direct(lab, tmp_path, monkeypatch):
                 sites={"test": dict(site, direct_inputs=True, features=["direct"])},
                 defaults=dict(gpu="mi355x", framework="0.5.22"),
                 isolation=dict(
-                    builder=[*entry, "builder", str(settings)],
-                    merger=[*entry, "merger", str(settings)],
+                    builder=[entry, "builder", str(settings)],
+                    merger=[entry, "merger", str(settings)],
                 ),
                 interval=1,
             )
@@ -142,8 +138,6 @@ def test_site_without_opt_in_refuses_before_any_claim(direct):
 
 def test_job_of_several_gpu_counts_runs_as_tasks_and_merges(direct, monkeypatch):
     """One task for each GPU count, each its own site job, merged into one PerfDB."""
-    from test_split_planning import cpu_launches
-
     daemon, site = direct
     job = Path(__file__).with_name("operators.yaml")
     daemon.handler.submit(submitted("config", job) | {"request": "ops"})
@@ -159,7 +153,7 @@ def test_job_of_several_gpu_counts_runs_as_tasks_and_merges(direct, monkeypatch)
     # Every task was submitted on its own. Nothing waits for another task.
     assert all(task["status"] == "QUEUED" for task in tasks.values())
     assert len({task["attempt"] for task in tasks.values()}) == 2
-    cpu_launches(monkeypatch)
+    cpu_samples(monkeypatch)
     for task in tasks.values():
         assert Site(site).work(task["attempt"])["state"] == "SEALED"
     daemon.round()
@@ -260,9 +254,9 @@ def test_job_of_two_engine_sizes_is_two_tasks_and_one_merged_delivery(
     direct, tmp_path, monkeypatch
 ):
     """A DeepSeek job through both queues, its site and the isolated merger."""
-    from perfctl import worker
-    from perfctl.build import inspect_bundle
-    from perfctl.common import publish
+    from agent import worker
+    from shared.bundle import inspect_bundle
+    from shared.common import publish
     from test_upstream import run_helper
 
     daemon, _ = direct
@@ -360,9 +354,9 @@ def test_profile_build_survives_source_loss_and_refuses_changed_inputs(
     """Admission keeps the selected tree. The builder still checks the approved recipe."""
     import shutil
 
-    from perfctl.common import read
-    from perfctl.delivery import recipe_id
-    from simopus_collection_daemon.daemon import Daemon
+    from daemon.daemon import Daemon
+    from daemon.build import recipe_id
+    from shared.common import read
 
     daemon, site = direct
     job = tmp_path / "gemm.yaml"
@@ -408,9 +402,10 @@ def test_profile_build_survives_source_loss_and_refuses_changed_inputs(
 def test_collector_command_is_collected_and_fills_its_perfdb(
     direct, sock, tmp_path, monkeypatch
 ):
-    from simopus.cli import main as simopus
-    from simopus_collection_daemon import client
+    from daemon import client
     from test_daemon_delivery import operating
+
+    from simopus.cli import main as simopus
 
     daemon, site = direct
     daemon.cfg["socket"] = sock

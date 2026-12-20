@@ -5,11 +5,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perfctl import delivery, site, worker  # noqa: E402
+from agent import site, worker  # noqa: E402
+from shared import settings  # noqa: E402
 
 container_command = worker.command
 approve = worker.approved_image
-check_package = delivery.check_installation
 
 
 class LabSite(site.Site):
@@ -17,6 +17,10 @@ class LabSite(site.Site):
         if self.backend == "manual" and "profile" in intent:
             intent = {k: v for k, v in intent.items() if k != "package"}
         super().check_approval(intent)
+
+    def check_installation(self, meta, mounts):
+        if self.backend != "manual":
+            super().check_installation(meta, mounts)
 
     def check_allocation(self, meta, part):
         if self.backend != "manual":
@@ -44,11 +48,6 @@ def approved_image(settings, image):
         approve(settings, image)
 
 
-def check_installation(meta, settings, mounts):
-    if settings["backend"] != "manual":
-        check_package(meta, settings, mounts)
-
-
 def command(root, work, meta, args):
     if meta.get("backend") == "manual" and not meta["image"]:
         env = worker.environment(root, work)
@@ -66,13 +65,16 @@ def command(root, work, meta, args):
 
 
 def enable():
-    site.BACKENDS += ("manual",)
+    settings.BACKENDS += ("manual",)
     site.Site = LabSite
     site.approved_image = worker.approved_image = approved_image
-    delivery.check_installation = check_installation
     worker.command = command
 
 
 if __name__ == "__main__":
     enable()
+    if sys.argv[1:3] == ["agent", "serve"]:
+        from daemon.bootstrap import REQUEST
+
+        assert sys.stdin.buffer.readline() == REQUEST
     runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)

@@ -7,10 +7,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import local, prepare
-from perfctl import build, worker
-from perfctl.build import InputError, inspect_bundle
-from perfctl.common import digest, read
+from agent import worker
+from daemon import build
+from daemon.build import InputError
+from shared.bundle import inspect_bundle
+from shared.common import digest, read
+from conftest import cpu_samples, local, prepare
 from test_upstream import run_helper
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
@@ -143,28 +145,6 @@ def flash(target, collections=("server_prompt", "dspark_segments")):
     return entry
 
 
-def cpu_launches(monkeypatch):
-    """Like test_upstream.cpu_samples, with the stubs of split_fixture.py on top."""
-    original = worker.collect
-    here = Path(__file__).parent
-
-    def fixture(cmd, env, work, dest, direct):
-        bundle = Path(env["PYTHONPATH"]).parent
-        shutil.copyfile(here / "cpu_fixture.py", work / "cpu_fixture.py")
-        shutil.copyfile(here / "split_fixture.py", work / "sitecustomize.py")
-        env["PYTHONPATH"] += os.pathsep + str(work)
-        env["SIMOPUS_COLLECTION_TEST_SAMPLE_MS"] = "1"
-        env["SIMOPUS_COLLECTION_TEST_FRAMEWORK"] = read(bundle / "bundle.json")[
-            "framework"
-        ]
-        # Show exactly the devices the part asked for. The CLI refuses fewer.
-        gpus = read(dest / "intent.json")["spec"]["gpus"]
-        env["SIMOPUS_COLLECTION_TEST_DEVICES"] = str(max(1, gpus))
-        return original(cmd, env, work, dest, direct)
-
-    monkeypatch.setattr(worker, "collect", fixture)
-
-
 def starts_of_parts(bundle, job, folder):
     """Check with upstream that the parts hold exactly the starts of the job.
 
@@ -277,7 +257,7 @@ def test_job_becomes_one_part_for_each_number_of_gpus(job, whole, parts, tmp_pat
 
 
 def test_parts_measure_what_the_whole_job_measures(whole, parts, tmp_path, monkeypatch):
-    cpu_launches(monkeypatch)
+    cpu_samples(monkeypatch)
     expected = collect(whole, "launches", tmp_path / "whole")
     assert expected["command"][:4] == ["simopus", "collector", "--run", "--config"]
     assert [len(rows) for rows in expected["rows"].values()] == [4, 2, 8]
@@ -300,7 +280,7 @@ def test_parts_measure_what_the_whole_job_measures(whole, parts, tmp_path, monke
 
 
 def test_exported_plan_splits_like_its_job(whole, parts, tmp_path, monkeypatch):
-    cpu_launches(monkeypatch)
+    cpu_samples(monkeypatch)
     exported = collect(whole, "launches", tmp_path / "whole")["plan"]
     path = tmp_path / "exported.json"
     path.write_text(json.dumps(exported))
@@ -438,7 +418,7 @@ def test_part_without_gpus_seals_without_the_draft(tmp_path, monkeypatch):
         [("deepseek-v4.1-flash/server_prompt", 2)],
     ]
     # The worker accepts a missing draft from a part without GPUs, and only then.
-    cpu_launches(monkeypatch)
+    cpu_samples(monkeypatch)
     marker = local(root, prompts, tmp_path / "scratch", tmp_path / "result")
     assert marker["state"] == "SEALED" and marker["facts"]["models"] == meta["models"]
     with worker.database(tmp_path / "result/perfdb.sqlite") as db:

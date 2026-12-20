@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from agent.site import Site
+from shared.bundle import inspect_bundle
+from shared.common import read
 from conftest import prepare
-from perfctl.build import inspect_bundle
-from perfctl.common import read
-from perfctl.site import Site
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(
@@ -47,7 +47,7 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
         backend="slurm",
         images=[image],
         root=str(tmp_path / "site"),
-        worker="/opt/perfctl/worker",
+        worker="/opt/collection-agent/worker",
         gpu="mi355x",
         model_mounts={checkpoint: checkpoint},
         host_measurement=True,
@@ -64,19 +64,21 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
 
 
 JOBS = Path(__file__).parents[1] / "jobs"
-FLASH = JOBS / "deepseek-v41-flash.yaml"
+FLASH = JOBS / "deepseek-v4.1-flash-tp2.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 
 
-def test_job_of_the_repository_is_one_task_that_names_a_snapshot_elsewhere(tmp_path):
-    """The job says what to collect. Its 15 run points at TP2 are no work to divide."""
+def test_flash_tp2_tasks_use_the_snapshot_on_the_site(tmp_path):
+    """Each part of the Dashboard grid uses the same node-local snapshot."""
     root = tmp_path / "bundle"
     image = "fixture@sha256:" + "a" * 64
     built = prepare(Path(source), root, config=FLASH, image=image, split=True)
     meta = inspect_bundle(root)
-    assert built["parts"] == ["deepseek-v41-flash"]
-    (spec,) = meta["parts"].values()
-    assert (spec["gpus"], spec["kind"], spec["input"]) == (2, "config", "job.yaml")
+    assert len(built["parts"]) == 4
+    assert sum(spec["points"] for spec in meta["parts"].values()) == 671
+    assert {(spec["gpus"], spec["kind"]) for spec in meta["parts"].values()} == {
+        (2, "plan")
+    }
     # No build host holds the snapshot: the sites show it to their collectors.
     (path,) = meta["model_paths"].values()
     assert path.startswith("/models/hub/models--") and not Path(path).exists()
@@ -85,23 +87,23 @@ def test_job_of_the_repository_is_one_task_that_names_a_snapshot_elsewhere(tmp_p
         backend="slurm",
         images=[image],
         root=str(tmp_path / "site"),
-        worker="/opt/perfctl/worker",
+        worker="/opt/collection-agent/worker",
         gpu="mi355x",
         gpu_count=8,
         model_mounts={"/models/hub": "/node-local/cache"},
     )
-    Site(settings).check_placement(meta, "deepseek-v41-flash")
+    site = Site(settings)
+    for part in built["parts"]:
+        site.check_placement(meta, part)
     with pytest.raises(ValueError, match="unapproved site model mount"):
-        Site(settings | {"model_mounts": {}}).check_placement(
-            meta, "deepseek-v41-flash"
-        )
+        Site(settings | {"model_mounts": {}}).check_placement(meta, built["parts"][0])
 
 
 def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(
     tmp_path, checkpoint
 ):
     """The job names both Engine sizes in one grid, and the planner divides it."""
-    from perfctl.build import InputError
+    from daemon.build import InputError
     from test_upstream import PARTS
     from test_upstream import flash_job as job_of_both_sizes
 
@@ -178,7 +180,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
     tmp_path, checkpoint
 ):
     """A division names the size of an Engine only where a job has two."""
-    from perfctl.build import InputError
+    from daemon.build import InputError
 
     config = flash_job(tmp_path / "flash.json", checkpoint, [4])
     image = "fixture@sha256:" + "a" * 64
@@ -199,7 +201,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
 def test_job_whose_checkpoint_leaves_the_approved_directory_is_refused(tmp_path):
     """A refusal of the input, which no later build of the same request changes."""
     import yaml
-    from perfctl.build import InputError
+    from daemon.build import InputError
 
     job = yaml.safe_load(FLASH.read_text())
     (entry,) = [e for e in job["collect"].values() if "checkpoint" in e]

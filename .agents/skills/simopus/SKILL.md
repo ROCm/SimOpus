@@ -25,6 +25,7 @@ Read only the lens and linked procedure needed for the task.
 | --- | --- |
 | Set up, estimate performance, simulate serving, calculate memory budgets, inspect results or collect data | [Operate](../simopus-operate/SKILL.md#choose-a-workflow) |
 | Change implementation, configuration, examples or documentation | [Develop](../simopus-develop/SKILL.md#development-loop) |
+| Add or review a `collect-` workflow, its job file or the Dashboard merge | [Collection workflow](../simopus-collection-workflow/SKILL.md) alongside Develop |
 | Review boundaries, dependencies, model integration or future architecture | [Architecture](../simopus-architecture/SKILL.md) alongside Develop when changing code |
 | Name a PerfDB table, view, index or column, or write about PerfDB initialization | [PerfDB](../simopus-perfdb/SKILL.md) alongside Develop |
 | Work on a remote host, shared container or GPU allocation | [Silicon ops](../simopus-silicon-ops/SKILL.md) alongside the relevant usage or development procedure |

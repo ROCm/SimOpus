@@ -6,18 +6,18 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from daemon.build import resolve_source
+from shared.common import digest
 from conftest import OFFLINE, git
-from perfctl.common import digest
-from perfctl.revision import resolve
 
 
 def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
     cfg, site, rev, head, other = lab
     src = Path(cfg["source"])
-    assert resolve(src, "v1")["revision"] == rev
-    assert resolve(src, rev)["ref"] == "refs/heads/main"
-    assert resolve(src, head, "dev")["tip"] != head
-    assert resolve(src, "dev")["revision"] == git(src, "rev-parse", "dev")
+    assert resolve_source(src, "v1")["revision"] == rev
+    assert resolve_source(src, rev)["ref"] == "refs/heads/main"
+    assert resolve_source(src, head, "dev")["tip"] != head
+    assert resolve_source(src, "dev")["revision"] == git(src, "rev-parse", "dev")
     git(src, "tag", "dev")
     for revision, ref in [
         (other, "refs/heads/dev"),
@@ -27,16 +27,15 @@ def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
         ("v1", "main"),
     ]:
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
-            resolve(src, revision, ref)
+            resolve_source(src, revision, ref)
 
 
 def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     import sys
 
+    from daemon.gateway import Client
+    from shared.bundle import describe_bundle, pack_bundle
     from conftest import executable, staged
-    from perfctl.build import describe_bundle
-    from perfctl.delivery import pack_bundle
-    from perfctl.site import Client
 
     cfg, site, rev, *_ = lab
     folder = Path(site["root"]) / "builds" / rev / "tiny"
@@ -52,10 +51,11 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     settings = tmp_path / "site.json"
     settings.write_text(json.dumps(mirror))
     executable(
-        tmp_path / "ssh", f"exec {sys.executable} {OFFLINE} perfctl serve {settings}"
+        tmp_path / "ssh",
+        f"exec {sys.executable} {OFFLINE} agent serve {settings}",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
-    c = Client({"ssh": "second"})
+    c = Client(dict(mirror, ssh="second"))
     broken = tmp_path / "truncated"
     broken.write_bytes(archive.read_bytes()[:-1])
     assert c.call("submit-bundle", intent, broken)["state"] == "UNKNOWN"
@@ -71,7 +71,7 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
 
 
 def test_builder_requires_a_captured_source(tmp_path):
-    from perfctl.build import prepare
+    from daemon.build import prepare
 
     with pytest.raises(TypeError, match="captured"):
         prepare(tmp_path / "checkout", tmp_path / "out", config=tmp_path / "job")
@@ -101,5 +101,5 @@ def test_revision_capture_does_not_inherit_service_credentials(
     for key in ("GIT_CONFIG_COUNT", "GIT_ASKPASS", "SSH_AUTH_SOCK", "GH_TOKEN"):
         monkeypatch.setenv(key, "not-for-git")
     monkeypatch.setattr(subprocess, "run", checked)
-    assert resolve(src, "v1", capture=capture)["revision"] == lab[2]
+    assert resolve_source(src, "v1", capture=capture)["revision"] == lab[2]
     assert {"ls-remote", "fetch", "pack-objects"} <= set(operations)

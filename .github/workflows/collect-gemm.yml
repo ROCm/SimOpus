@@ -1,5 +1,5 @@
 # Collect the standalone GEMM sweep of the job file below.
-name: Collect GEMM
+name: collect-gemm
 on:
   workflow_dispatch:
 permissions:

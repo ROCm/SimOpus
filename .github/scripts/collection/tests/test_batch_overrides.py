@@ -3,10 +3,11 @@
 import os
 
 import pytest
+from agent import batch
+from agent.site import Site
+from daemon.gateway import Client
+from shared.common import read
 from conftest import container_site, executable, gateway, staged
-from perfctl import batch
-from perfctl.common import read
-from perfctl.site import Client, Site
 
 AID = "b" * 32
 POLICY = dict(
@@ -32,7 +33,7 @@ SITE = dict(
 # Recorded from the release without overrides, for SITE and an attempt on node1.
 LEADING = [
     "--job-name=pc-" + AID,
-    "--comment=perfctl-" + AID,
+    "--comment=collection-agent-" + AID,
     "--nodes=1",
     "--ntasks=1",
     "--nodelist=node1",
@@ -119,11 +120,12 @@ def test_native_submission_carries_the_overrides(monkeypatch):
     def native(args):
         assert args[0] == "sbatch"
         assert args[4].startswith("--chdir=")
-        submissions.append(args[5:-2])
+        assert args[5] == "--output=/worker.log"
+        submissions.append(args[6:-2])
         return "42"
 
     monkeypatch.setattr(batch, "native", native)
-    assert batch.submit_batch(site, request) == "42"
+    assert batch.submit_batch(site, request, "/worker.log") == "42"
     # The flags checked before a claim are the flags the scheduler receives.
     assert submissions == [batch.batch_options(site, request)]
     assert submissions == [replaced(2, *EVERY_FLAG)]
@@ -250,7 +252,7 @@ def queue(lab, tmp_path, monkeypatch):
     site["overrides"] = POLICY
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     executable(tmp_path / "sbatch", f'echo "$*" >> {tmp_path}/calls\necho 320')
-    executable(tmp_path / "sacct", f'echo "320|perfctl-{AID}|PENDING"')
+    executable(tmp_path / "sacct", f'echo "320|pc-{AID}|PENDING"')
     executable(tmp_path / "squeue", "exit 0")
     return cfg, site, tmp_path / "calls"
 
@@ -271,7 +273,8 @@ def test_intent_with_overrides_is_claimed_and_observed_verbatim(
     assert client.call("submit", request) == client.call("observe", request) == queued
     (sent,) = calls.read_text().splitlines()
     assert sent.split()[3] == "--chdir=/"
-    assert sent.split()[4:-2] == replaced(2, *EVERY_FLAG, "--gpus=1")
+    assert sent.split()[4] == f"--output={folder}/worker.log"
+    assert sent.split()[5:-2] == replaced(2, *EVERY_FLAG, "--gpus=1")
     # The same attempt with other resources is another intent, not this claim.
     for other in (
         dict(request, resources=dict(EVERY, minutes=91)),

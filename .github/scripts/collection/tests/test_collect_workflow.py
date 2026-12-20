@@ -15,10 +15,8 @@ from pathlib import Path
 import pytest
 
 WORKFLOW = Path(".github/workflows/collect.yml")
-SITES = WORKFLOW.with_name("collect-sites.yml")
-CANCEL = WORKFLOW.with_name("collect-cancel.yml")
 DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
-# The workflows that collect a job file, and the file of each.
+# Standalone workflows outside Collect Dashboard and their job files.
 JOBS = Path(".github/scripts/collection/jobs")
 CALLERS = {
     WORKFLOW.with_name("collect-gemm.yml"): JOBS / "gemm.yaml",
@@ -128,7 +126,7 @@ class Workflow:
         return mapping(mapping(mapping(self.top["on"], 2)[trigger], 4)["inputs"], 6)
 
 
-COLLECT, CONTROL = Workflow(WORKFLOW), Workflow(SITES)
+COLLECT = Workflow(WORKFLOW)
 
 
 @pytest.fixture
@@ -136,7 +134,7 @@ def run(tmp_path):
     """Run one shell step as a runner does, with the stand-ins on the path."""
     for folder in ("bin", "work", "temp"):
         (tmp_path / folder).mkdir()
-    for name, body in (("python3", PYTHON), ("simopus-collection-daemon", CLIENT)):
+    for name, body in (("python3", PYTHON), ("collection-daemon", CLIENT)):
         (tmp_path / "bin" / name).write_text(body)
         (tmp_path / "bin" / name).chmod(0o700)
 
@@ -195,7 +193,7 @@ def test_collect_workflow_takes_the_same_inputs_from_callers_and_the_form():
         assert keys["description"].startswith("With a Collection Daemon, ") == (
             key in HINTS
         )
-    assert mapping(call["runner"], 8)["default"] == "collect"
+    assert mapping(call["runner"], 8)["default"] == "collection-wait"
     for key in ("node", "partition", "reservation", "request", "profile"):
         assert f"      {key}:" not in COLLECT.header
 
@@ -204,11 +202,11 @@ def test_collect_workflow_delegates_placement_to_the_command():
     assert list(COLLECT.jobs) == ["collect"]
     job = COLLECT.jobs["collect"]
     # Any runner with the label collects, whatever serves it.
-    assert job["runs-on"] == "${{ inputs.runner || 'collect' }}"
+    assert job["runs-on"] == "${{ inputs.runner || 'collection-wait' }}"
     assert {"if", "needs", "container", "services"}.isdisjoint(job)
     # The Daemon's client is the command's business, never the workflow's.
     code = "".join(map(script, COLLECT.steps("collect", runs=True)))
-    assert "simopus-collection-daemon" not in code
+    assert "collection-daemon" not in code
     assert "--init" not in code
     assert re.findall(r"python3 -m simopus (\S+ \S+)", code) == [
         "collector --run",
@@ -386,7 +384,7 @@ def test_collect_workflow_collects_with_the_code_of_the_checkout(run):
     assert done.calls == [
         [
             path,
-            ".github/scripts/collection/perfctl/seed.py",
+            ".github/scripts/collection/daemon/helpers/seed.py",
             str(result / "perfdb.sqlite"),
         ],
         [path, "-m", "simopus", "collector", "--run"]
@@ -471,146 +469,39 @@ def test_collect_workflow_summarizes_what_it_saved(run):
 # -- the workflows that only a Daemon can answer ---------------------------
 
 
-@pytest.mark.parametrize("path, name", [(SITES, "sites"), (CANCEL, "cancel")])
-def test_daemon_workflows_run_where_no_collection_waits(path, name):
-    workflow = Workflow(path)
-    assert set(mapping(workflow.top["on"], 2)) == {"workflow_dispatch"}
-    assert workflow.top["permissions"] == "{}"
-    assert list(workflow.jobs) == [name]
-    job = workflow.jobs[name]
-    # Never the label of the runners that wait for collections for days.
-    assert job["runs-on"] == "[collect-control]" and job["timeout-minutes"] == "10"
-    assert "uses:" not in workflow.text
-    (step,) = workflow.steps(name)
-    commands = script(step)
-    assert "${{" not in commands and commands.startswith("set -euo pipefail\n")
-    read = set(re.findall(r"\$\{?([A-Z][A-Z0-9_]*)", commands))
-    assert read <= workflow.declared(name, step).keys() | {"LC_ALL"}
+@pytest.mark.parametrize("operation", ["abort", "pause", "resume"])
+def test_daemon_workflow_controls_all_sites_on_a_dedicated_runner(operation):
+    import yaml
 
-
-def test_sites_workflow_offers_the_daemon_s_own_operations():
-    from simopus_collection_daemon.__main__ import parser
-
-    form = CONTROL.inputs("workflow_dispatch")
-    assert list(form) == ["operation", "site", "to"]
-    operation = mapping(form["operation"], 8)
-    assert operation["type"] == "choice" and operation["default"] == "status"
-    offered = [line.strip("- ") for line in operation["options"].splitlines()[1:]]
-    assert offered == ["status", "pause", "resume", "abort"]
-    known = parser()._subparsers._group_actions[0].choices
-    assert {"sites", *offered[1:]} <= set(known)
+    path = WORKFLOW.with_name(f"collection-daemon-{operation}.yml")
+    workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    assert workflow["name"] == path.stem
+    assert workflow["on"] == {"workflow_dispatch": ""}
+    assert workflow["permissions"] == {}
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == ["collection-short"]
+    assert job["timeout-minutes"] == "10"
+    (step,) = job["steps"]
+    assert step["shell"] == "bash" and "uses" not in step
+    assert step["run"].splitlines() == [
+        "set -euo pipefail",
+        f"collection-daemon {operation}",
+    ]
 
 
 @runs_shell
-@pytest.mark.parametrize(
-    "operation, site, to, calls",
-    [
-        ("status", "", "", [["sites"]]),
-        ("pause", "cluster", "", [["pause", "cluster"]]),
-        ("resume", "cluster", "", [["resume", "cluster"]]),
-        ("abort", "cluster", "", [["abort", "cluster"]]),
-        (
-            "abort",
-            "cluster",
-            "local",
-            [["abort", "cluster", "--to", "local"]],
-        ),
-        ("status", "cluster", "", None),
-        ("status", "", "local", None),
-        ("pause", "", "", None),
-        ("pause", "--help", "", None),
-        ("pause", "a b", "", None),
-        ("pause", "a..b", "", None),
-        ("pause", "cluster", "local", None),
-        ("resume", "cluster", "local", None),
-        ("abort", "cluster", "--help", None),
-        ("abort", "", "local", None),
-        ("sites", "", "", None),
-        ("cancel", "cluster", "", None),
-        ("", "cluster", "", None),
-        ("pause\nabort", "cluster", "", None),
-    ],
-)
-def test_sites_workflow_passes_the_real_client_parser(run, operation, site, to, calls):
-    from simopus_collection_daemon.__main__ import parser
+@pytest.mark.parametrize("operation", ["abort", "pause", "resume"])
+@pytest.mark.parametrize("exit_code", [0, 1, 75])
+def test_control_step_runs_the_bare_command_and_propagates_failure(
+    run, operation, exit_code
+):
+    from daemon.__main__ import parser
 
-    done = run(
-        CONTROL,
-        "sites",
-        0,
-        SIMOPUS_COLLECTION_OPERATION=operation,
-        SIMOPUS_COLLECTION_SITE=site,
-        SIMOPUS_COLLECTION_TO=to,
-    )
-    if calls is None:
-        assert done.returncode == 1 and done.calls == []
-        assert done.stdout.count("::error::") == 1
-        return
-    assert done.returncode == 0 and done.calls == calls
-    for call in done.calls:
-        parsed = parser().parse_args(call)
-        assert parsed.command == call[0]
-        if call[0] != "sites":
-            assert parsed.site == site
-        if call[0] == "abort":
-            assert parsed.to == (to or None)
-    # The step fails when the Daemon refuses.
-    done = run(
-        CONTROL,
-        "sites",
-        0,
-        EXIT="1",
-        SIMOPUS_COLLECTION_OPERATION=operation,
-        SIMOPUS_COLLECTION_SITE=site,
-        SIMOPUS_COLLECTION_TO=to,
-    )
-    assert done.returncode == 1 and done.calls == calls[:1]
-
-
-def test_cancel_workflow_cancels_and_shows_the_request():
-    workflow = Workflow(CANCEL)
-    (step,) = workflow.steps("cancel")
-    commands = script(step)
-    assert 'simopus-collection-daemon cancel "${args[@]}"' in commands
-    assert (
-        'simopus-collection-daemon status -- "$SIMOPUS_COLLECTION_REQUEST"' in commands
-    )
-
-
-@runs_shell
-@pytest.mark.parametrize(
-    "ident,task,attempt,valid",
-    [
-        ("--help", "", "", False),
-        ("r.lock", "", "", False),
-        ("r..1", "", "", False),
-        ("r1", "gemm", "", False),
-        ("r1", "", "a" * 32, False),
-        ("r1", "--help", "a" * 32, False),
-        ("r1", "", "", True),
-        ("r1", "gemm", "a" * 32, True),
-    ],
-)
-def test_cancel_workflow_passes_real_client_parser(run, ident, task, attempt, valid):
-    from simopus_collection_daemon.__main__ import parser
-
-    done = run(
-        Workflow(CANCEL),
-        "cancel",
-        0,
-        SIMOPUS_COLLECTION_REQUEST=ident,
-        SIMOPUS_COLLECTION_TASK=task,
-        SIMOPUS_COLLECTION_ATTEMPT=attempt,
-    )
-    if not valid:
-        assert done.returncode != 0 and done.calls == []
-        return
-    assert done.returncode == 0
-    assert all(call[-2:] == ["--", ident] for call in done.calls)
-    cancel, status = [parser().parse_args(call) for call in done.calls]
-    assert cancel.command == "cancel" and status.command == "status"
-    assert cancel.request == status.request == ident
-    assert (cancel.task, cancel.attempt) == (task or None, attempt or None)
+    workflow = Workflow(WORKFLOW.with_name(f"collection-daemon-{operation}.yml"))
+    done = run(workflow, operation, 0, EXIT=str(exit_code))
+    assert done.returncode == exit_code and done.calls == [[operation]]
+    parsed = parser().parse_args(done.calls[0])
+    assert parsed.command == operation and parsed.site is None
 
 
 @pytest.mark.parametrize("caller", CALLERS)
@@ -618,9 +509,10 @@ def test_collection_of_a_job_file_calls_the_collect_workflow_once_with_the_file(
     caller,
 ):
     import yaml
-    from simopus_collection_daemon import client
+    from daemon import client
 
     config = yaml.load(caller.read_text(), Loader=yaml.BaseLoader)
+    assert config["name"] == caller.stem
     # Started by hand, with what the checkout of the called workflow needs. The
     # form offers nothing to choose.
     assert config["on"] == {"workflow_dispatch": ""}
@@ -652,11 +544,8 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     assert {
         ".github/scripts/collection/**",
         str(WORKFLOW),
-        ".github/workflows/collect-dashboard*.yml",
-        ".github/config/collector/**",
-        str(SITES),
-        str(CANCEL),
-        *map(str, CALLERS),
+        ".github/workflows/collect-*.yml",
+        ".github/workflows/collection-daemon-*.yml",
         str(workflow),
     } <= set(config["on"]["pull_request"]["paths"])
     assert config["permissions"] == {"contents": "read"}
@@ -683,20 +572,17 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     def load(path):
         return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
 
-    files = sorted(Path(".github/config/collector").glob("*.yaml"))
     workflow = load(DASHBOARD)
+    assert workflow["name"] == DASHBOARD.stem
     assert workflow["on"] == {"workflow_call": "", "workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     merge = jobs.pop("merge")
-    assert len(jobs) == len(files) == 8
+    assert len(jobs) == len({job["name"] for job in jobs.values()}) == 8
     assert sorted(merge["needs"]) == sorted(jobs)
-    assert merge["runs-on"] == "collect"
+    assert merge["runs-on"] == "collection-short"
     assert "if" not in merge and "continue-on-error" not in merge
-    assert sorted(j["name"] for j in jobs.values()) == sorted(p.stem for p in files)
-    assert sorted(DASHBOARD.parent.glob("collect-dashboard-*.yml")) == [
-        DASHBOARD.with_name(f"collect-dashboard-{p.stem}.yml") for p in files
-    ]
+    assert not list(DASHBOARD.parent.glob(f"{DASHBOARD.stem}-*.yml"))
     output = "${{ jobs.collect.outputs.artifact_id }}"
     shared = load(WORKFLOW)
     assert shared["on"]["workflow_call"]["outputs"]["artifact_id"]["value"] == output
@@ -704,9 +590,12 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
         "${{ steps.upload.outputs.artifact-id }}"
     )
     for job in jobs.values():
-        path = DASHBOARD.with_name(f"collect-dashboard-{job['name']}.yml")
+        config = JOBS / f"{job['name']}.yaml"
+        assert config.is_file() and config not in CALLERS.values()
+        path = DASHBOARD.with_name(f"collect-{job['name']}.yml")
         assert job == {"name": job["name"], "uses": f"./{path}"}
         child = load(path)
+        assert child["name"] == path.stem
         assert child["permissions"] == workflow["permissions"]
         assert child["on"]["workflow_dispatch"] == ""
         call = child["on"]["workflow_call"]
@@ -715,7 +604,7 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
             "collect": {
                 "uses": f"./{WORKFLOW}",
                 "with": {
-                    "config": f".github/config/collector/{job['name']}.yaml",
+                    "config": str(config),
                     "site": "cluster",
                 },
             }
@@ -736,7 +625,12 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     assert sorted(options["artifact-ids"].split(", ")) == sorted(
         "${{ needs." + key + ".outputs.artifact_id }}" for key in jobs
     )
-    assert "merge_dashboard.py" in combine["run"]
+    assert "merge_perfdb.py" in combine["run"]
+    assert f"--workflow {DASHBOARD}" in combine["run"]
+    assert (
+        '--output "$SIMOPUS_COLLECTION_RESULT/result" "$SIMOPUS_COLLECTION_RESULT"/inputs/*'
+        in combine["run"]
+    )
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert (
         upload["with"]["name"]

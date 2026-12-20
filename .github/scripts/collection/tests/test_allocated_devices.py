@@ -11,11 +11,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agent import worker
+from agent.site import Site
+from shared.common import read
 from conftest import executable, staged
 from device_fixture import simulated
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
 from test_backends import native_site
 
 FIXTURE = Path(__file__).with_name("device_fixture.py")

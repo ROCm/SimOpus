@@ -4,11 +4,85 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import signal
+import subprocess
 import sys
 from types import FrameType
 
+from simopus import __revision__
 from simopus.cli.common import UsageError
+from simopus.utils.environment import getenv
+from simopus.utils.streams import write_text
+
+_SOCKET_ENVIRONMENT = "SIMOPUS_COLLECTION_SOCKET"
+_CLIENT = "collection-daemon"
+# The exit status of the client when no Daemon answers on the socket.
+_NO_DAEMON = 3
+
+
+def _run_client(command: list[str]) -> int:
+    """Run the client and return its exit status, as a shell reports it.
+
+    The client is told what this command is told: Ctrl-C, SIGTERM and SIGHUP end the wait of the
+    client, which says how the collection goes on under the Daemon. It runs in a session
+    of its own, so Ctrl-C in a terminal reaches it once, through this command. A client
+    that a signal ended has the status 128 plus the number of the signal.
+    """
+    with subprocess.Popen(command, start_new_session=True) as client:
+
+        def tell(number: int, _frame: FrameType | None) -> None:
+            client.send_signal(number)
+
+        found = {
+            number: signal.signal(number, tell)
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        }
+        try:
+            status = client.wait()
+        finally:
+            for number, handler in found.items():
+                # None: a handler that Python did not install, and cannot install again.
+                if handler is not None:
+                    signal.signal(number, handler)
+    return 128 - status if status < 0 else status
+
+
+def _hand_over(options: list[str]) -> int | None:
+    """Give the collection of ``simopus collector --run`` to the Collection Daemon.
+
+    ``options`` are the arguments of the action. The client gets them unchanged, with the
+    commit of the running code, and decides which of them a Daemon can honor.
+
+    Returns:
+        The exit status of the collection, or ``None`` when the command collects on this
+        machine: the environment names no socket, no Daemon answers on it, or the command
+        is a dry run or asks for help, which this machine answers itself.
+
+    Example:
+        ``_hand_over(["--config", "job.yaml", "--perfdb-dir", "out"])`` with a Daemon
+        that answers -> ``0`` once ``out/perfdb.sqlite`` holds the runs of the job.
+    """
+    if not getenv(_SOCKET_ENVIRONMENT, "").strip():
+        return None
+    if any(
+        option in ("--help", "-h") or option.partition("=")[0] == "--dry-run"
+        for option in options
+    ):
+        return None
+    client = shutil.which(_CLIENT)
+    if client is None:
+        write_text(
+            sys.stderr,
+            f"{_SOCKET_ENVIRONMENT} is set, but {_CLIENT} is not on the search path: "
+            "collecting on this machine\n",
+        )
+        return None
+    command = [client, "collector-run"]
+    if __revision__ is not None:
+        command += ["--revision", __revision__]
+    status = _run_client([*command, "--", *options])
+    return None if status == _NO_DAEMON else status
 
 
 def run(args: argparse.Namespace) -> int:
@@ -32,11 +106,10 @@ def run(args: argparse.Namespace) -> int:
     command returns, however it ends, the two signals are handled as it found them.
 
     Where a Collection Daemon serves the machine, the Daemon collects the job and the
-    command only waits for its result (:mod:`simopus.cli.collector.daemon`).
+    command only waits for its result.
     """
-    from simopus.cli.collector import daemon
-
-    handed = daemon.hand_over(list(args.options))
+    options = list(args.options)
+    handed = _hand_over(options)
     if handed is not None:
         return handed
 
@@ -66,7 +139,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         if callable(interrupt):
             found[signal.SIGINT] = signal.signal(signal.SIGINT, end_once)
-        return workflow.run(list(args.options))
+        return workflow.run(options)
     finally:
         for number, handler in found.items():
             # None: a handler that Python did not install, and cannot install again.

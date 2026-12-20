@@ -5,8 +5,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from perfctl import worker
-from perfctl.common import InvalidReceipt
+from agent import worker
+from shared import perfdb
+from shared.common import InvalidReceipt
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def test_view_is_rejected_before_its_query_is_evaluated(seed, key):
                 (VALUES(0) UNION ALL SELECT i+1 FROM nums)
                 SELECT i FROM nums;
         """)
-    with pytest.raises(InvalidReceipt, match="ordinary tables"), worker.database(seed):
+    with pytest.raises(InvalidReceipt, match="ordinary tables"), perfdb.database(seed):
         pass
 
 
@@ -36,17 +37,17 @@ def test_sealed_connection_is_immutable_and_query_only(seed, monkeypatch):
         return connect(path, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", record)
-    with worker.database(seed) as db:
+    with perfdb.database(seed) as db:
         assert db.execute("pragma query_only").fetchone() == (1,)
         assert db.execute("pragma trusted_schema").fetchone() == (0,)
     assert "immutable=1" in urls[0]
 
 
 def test_progress_limit_interrupts_excessive_work(seed, monkeypatch):
-    monkeypatch.setattr(worker, "SQL_SECONDS", 0, raising=False)
+    monkeypatch.setattr(perfdb, "SQL_SECONDS", 0)
     with (
         pytest.raises(TimeoutError, match="query limit"),
-        worker.database(seed) as db,
+        perfdb.database(seed) as db,
     ):
         db.execute("""WITH RECURSIVE nums(i) AS
             (VALUES(0) UNION ALL SELECT i+1 FROM nums WHERE i<100000)
@@ -62,7 +63,7 @@ def test_private_backup_includes_uncheckpointed_wal(seed, tmp_path):
         host = tmp_path / "host"
         host.mkdir()
         snapshot = worker.private_snapshot(seed.parent, host)
-        with worker.database(snapshot) as copy:
+        with perfdb.database(snapshot) as copy:
             assert copy.execute("select * from gemm").fetchall() == [(1, 2)]
 
 
@@ -70,7 +71,7 @@ def test_private_backup_includes_uncheckpointed_wal(seed, tmp_path):
 def test_generated_columns_are_rejected_before_queries(seed, table):
     with closing(sqlite3.connect(seed)) as db:
         db.execute(f"ALTER TABLE {table} ADD COLUMN hidden AS (zeroblob(99999999))")
-    with pytest.raises(InvalidReceipt, match="hidden"), worker.database(seed):
+    with pytest.raises(InvalidReceipt, match="hidden"), perfdb.database(seed):
         pass
 
 
@@ -78,8 +79,8 @@ def test_sealed_connection_bounds_values_and_allows_a_slow_scan(seed, monkeypatc
     from types import SimpleNamespace
 
     now = 0
-    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now))
-    with worker.database(seed) as db:
+    monkeypatch.setattr(perfdb, "time", SimpleNamespace(monotonic=lambda: now))
+    with perfdb.database(seed) as db:
         now = 61
         assert db.execute("""WITH RECURSIVE t(i) AS
             (VALUES(0) UNION ALL SELECT i+1 FROM t WHERE i<10000)
@@ -88,7 +89,7 @@ def test_sealed_connection_bounds_values_and_allows_a_slow_scan(seed, monkeypatc
 
 
 def test_expired_backup_is_recovered_without_spending_a_retry(station, monkeypatch):
-    from perfctl.site import Site
+    from agent.site import Site
     from test_daemon_faults import TINY, task
 
     start, site, *_ = station
@@ -97,7 +98,7 @@ def test_expired_backup_is_recovered_without_spending_a_retry(station, monkeypat
     daemon.round()
     aid = task(daemon)["attempt"]
     with monkeypatch.context() as patch:
-        patch.setattr(worker, "SQL_SECONDS", 0)
+        patch.setattr(perfdb, "SQL_SECONDS", 0)
         assert Site(site).work(aid)["state"] == "STAGED"
         daemon.round()
         daemon.round()
@@ -114,7 +115,7 @@ def test_delayed_snapshot_directory_removal_keeps_verification_in_the_allocation
     import errno
     import os
 
-    from perfctl.site import Site
+    from agent.site import Site
     from test_daemon_faults import TINY, task
 
     start, settings, *_ = station

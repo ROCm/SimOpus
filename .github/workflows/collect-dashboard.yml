@@ -1,4 +1,4 @@
-name: Collect Dashboard
+name: collect-dashboard
 on:
   workflow_dispatch:
   workflow_call:
@@ -9,33 +9,33 @@ permissions:
 jobs:
   r1:
     name: deepseek-r1
-    uses: ./.github/workflows/collect-dashboard-deepseek-r1.yml
+    uses: ./.github/workflows/collect-deepseek-r1.yml
   r1_mxfp4:
     name: deepseek-r1-0528-mxfp4
-    uses: ./.github/workflows/collect-dashboard-deepseek-r1-0528-mxfp4.yml
+    uses: ./.github/workflows/collect-deepseek-r1-0528-mxfp4.yml
   glm:
     name: glm-5.2-mxfp4
-    uses: ./.github/workflows/collect-dashboard-glm-5.2-mxfp4.yml
+    uses: ./.github/workflows/collect-glm-5.2-mxfp4.yml
   qwen:
     name: qwen3.5-397b-a17b
-    uses: ./.github/workflows/collect-dashboard-qwen3.5-397b-a17b.yml
+    uses: ./.github/workflows/collect-qwen3.5-397b-a17b.yml
   kimi:
     name: kimi-k3
-    uses: ./.github/workflows/collect-dashboard-kimi-k3.yml
+    uses: ./.github/workflows/collect-kimi-k3.yml
   flash_tp2:
     name: deepseek-v4.1-flash-tp2
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp2.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-tp2.yml
   flash_tp4:
     name: deepseek-v4.1-flash-tp4
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-tp4.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-tp4.yml
   flash_prompt:
     name: deepseek-v4.1-flash-server-prompt
-    uses: ./.github/workflows/collect-dashboard-deepseek-v4.1-flash-server-prompt.yml
+    uses: ./.github/workflows/collect-deepseek-v4.1-flash-server-prompt.yml
 
   merge:
     name: Merge Dashboard PerfDB
     needs: [r1, r1_mxfp4, glm, qwen, kimi, flash_tp2, flash_tp4, flash_prompt]
-    runs-on: collect
+    runs-on: collection-short
     timeout-minutes: 30
     defaults:
       run:
@@ -74,9 +74,9 @@ jobs:
         run: |
           set -euo pipefail
           export PYTHONPATH="$GITHUB_WORKSPACE/src${PYTHONPATH:+:$PYTHONPATH}"
-          export SIMOPUS_PERFDB_DIR="$SIMOPUS_COLLECTION_RESULT/seed"
-          python3 .github/scripts/collection/perfctl/seed.py "$SIMOPUS_PERFDB_DIR/perfdb.sqlite"
-          python3 .github/scripts/collection/merge_dashboard.py "$SIMOPUS_COLLECTION_RESULT"
+          python3 .github/scripts/collection/merge_perfdb.py \
+            --workflow .github/workflows/collect-dashboard.yml \
+            --output "$SIMOPUS_COLLECTION_RESULT/result" "$SIMOPUS_COLLECTION_RESULT"/inputs/*
       - name: Upload the merged Dashboard PerfDB
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

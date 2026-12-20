@@ -1,0 +1,350 @@
+"""Content identity for materialized, immutable model trees and separate drafts."""
+
+import fcntl
+import hashlib
+import os
+import re
+import shlex
+import struct
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePosixPath
+
+from .common import (
+    encode,
+    open_regular,
+    publish,
+    read,
+    require,
+    stream_digest,
+)
+
+
+def fingerprint(value):
+    return hashlib.sha256(encode(value)).hexdigest()
+
+
+def inputs(launch):
+    paths = {
+        "target/" + model: path for model, path in launch.get("checkpoint", {}).items()
+    }
+    engine = launch.get("engine_arguments", {})
+    draft = engine.get("speculative_draft_model_path")
+    args = shlex.split(launch.get("server_arguments") or "")
+    for i, arg in enumerate(args):
+        flag, _, value = arg.partition("=")
+        if flag.replace("_", "-") == "--speculative-draft-model-path":
+            require(not draft and (value or i + 1 < len(args)), "ambiguous draft model")
+            draft = value or args[i + 1]
+    if draft:
+        require(paths, "draft without target model")
+        paths["draft"] = draft
+    return paths
+
+
+def verity_measurement(fd):
+    """Read an existing fs-verity digest. Unsupported files must be hashed."""
+    if sys.platform != "linux":
+        return None
+    # linux/fsverity.h, _IOWR('f', 134, struct fsverity_digest). The kernel
+    # returns the digest of a verity descriptor, not a raw SHA-256 of the file.
+    buf = bytearray(4 + 64)
+    struct.pack_into("=HH", buf, 0, 0, 64)
+    try:
+        fcntl.ioctl(fd, 0xC0046686, buf, True)
+    except OSError:
+        return None
+    algorithm, length = struct.unpack_from("=HH", buf)
+    if (algorithm, length) not in ((1, 32), (2, 64)):
+        return None
+    return algorithm, buf[4 : 4 + length].hex()
+
+
+def content_digest(file, observed, cache):
+    # Measure and read the same descriptor even if a path is replaced.
+    with open_regular(file, follow=True) as stream:
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        require(
+            os.path.samestat(info, observed),
+            "model file changed before hashing",
+        )
+        measured = verity_measurement(fd) if cache is not None else None
+        if measured is None:
+            return stream_digest(stream)
+        # Only kernel-enforced immutable contents can use the trusted local
+        # cache. Never consult legacy entries keyed by path and timestamps.
+        key = fingerprint([measured, info.st_size])
+        entry = cache / "fs-verity-v1" / key
+        if entry.is_file():
+            record = read(entry)
+            require(
+                record["key"] == key and re.fullmatch("[0-9a-f]{64}", record["digest"]),
+                "invalid model cache",
+            )
+            return record["digest"]
+        value = stream_digest(stream)
+        publish(entry, {"key": key, "digest": value})
+        return value
+
+
+def hash_workers():
+    value = os.getenv("SIMOPUS_COLLECTION_MODEL_HASH_WORKERS", "1")
+    require(
+        re.fullmatch("[1-9]|[12][0-9]|3[0-2]", value),
+        "invalid SIMOPUS_COLLECTION_MODEL_HASH_WORKERS",
+    )
+    if value == "1" or not hasattr(os, "sched_getaffinity"):
+        return 1
+    return min(int(value), len(os.sched_getaffinity(0)))
+
+
+def model_files(root, within=None):
+    """List the files of a model tree in the order of their names.
+
+    A link stands for the file or folder it names, as the collector reads it. A
+    snapshot of a Hugging Face cache consists of such links. Where a site mounts
+    `within` for the model, a link that leads out of it would name another file
+    inside the container, or none.
+    """
+    bound = None if within is None else os.path.realpath(within)
+
+    def walk(folder, above):
+        info = folder.stat()
+        here = (info.st_dev, info.st_ino)
+        # A link to a folder above it would have no end.
+        require(here not in above, "model folder links to itself")
+        for entry in folder.iterdir():
+            if entry.is_dir():
+                yield from walk(entry, above | {here})
+            else:
+                require(entry.is_file(), "unexpected model file")
+                require(
+                    bound is None
+                    or Path(os.path.realpath(entry)).is_relative_to(bound),
+                    "model link leaves its mount",
+                )
+                yield entry
+
+    for file in sorted(walk(root, frozenset())):
+        yield file, file.stat()
+
+
+def manifest(directory, *, hashes, cache=None, within=None):
+    root = Path(directory)
+    require(
+        root.is_absolute()
+        and ":" not in str(root)
+        and root.is_dir()
+        and root.parent != root,
+        "invalid model directory",
+    )
+
+    def entry(item):
+        file, info = item
+        # Stamps can detect a change during traversal. Equal stamps cannot
+        # authenticate bytes, even when both timestamps have nanosecond fields.
+        value = (
+            content_digest(file, info, cache)
+            if hashes
+            else (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        )
+        return [file.relative_to(root).as_posix(), value]
+
+    workers = hash_workers() if hashes else 1
+    if workers > 1:
+        # Executor.map preserves manifest order even when later files finish first.
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            entries = list(pool.map(entry, model_files(root, within)))
+    else:
+        entries = list(map(entry, model_files(root, within)))
+    require(entries, "empty model directory")
+    return fingerprint(entries)
+
+
+def identities(paths, *, hashes=True, cache=None, within=None):
+    """Return the identity of each model directory, by role.
+
+    `within` names, for a directory, the directory a site mounts for it.
+    """
+    seen = {}
+    for path in set(paths.values()):
+        bound = (within or {}).get(path)
+        if not hashes:
+            seen[path] = manifest(path, hashes=False, within=bound)
+            continue
+        stamp = manifest(path, hashes=False, within=bound)
+        seen[path] = manifest(path, hashes=True, cache=cache, within=bound)
+        require(
+            stamp == manifest(path, hashes=False, within=bound),
+            "model changed while hashing",
+        )
+    return {role: seen[path] for role, path in paths.items()}
+
+
+def check_mounts(mounts):
+    """Require absolute directories on both sides, none of them inside another.
+
+    A mount inside another would show the container other files than the outer
+    directory holds on the host, where the models of the outer one are read.
+    """
+    require(
+        isinstance(mounts, dict)
+        and all(
+            isinstance(path, str)
+            and PurePosixPath(path).is_absolute()
+            and ":" not in path
+            and ".." not in PurePosixPath(path).parts
+            for pair in mounts.items()
+            for path in pair
+        ),
+        "invalid model_mounts",
+    )
+    roots = [PurePosixPath(root) for root in mounts]
+    require(
+        not any(a is not b and a.is_relative_to(b) for a in roots for b in roots),
+        "model_mounts name a directory inside another",
+    )
+
+
+def mount(path, mounts):
+    """Return the mounted directory a model path is in, and what a host mounts there.
+
+    A host names a model directory itself or a directory above it. A Hugging Face
+    cache is named whole, because its snapshots link into folders beside them.
+    """
+    here = PurePosixPath(path)
+    # ".." would lead out of the directory the host named.
+    if ".." not in here.parts:
+        for root, local in (mounts or {}).items():
+            if here.is_relative_to(root):
+                return root, local
+    return None
+
+
+def approved(paths, allowed):
+    """Tell whether every model path is a directory a host allows, or is in one."""
+    return all(mount(path, dict.fromkeys(allowed)) for path in paths)
+
+
+def replica(path, mounts):
+    """Return where a host keeps the model directory a bundle names."""
+    found = mount(path, mounts)
+    if found is None:
+        return path
+    root, local = found
+    rest = PurePosixPath(path).relative_to(root)
+    return local if rest == PurePosixPath(".") else str(PurePosixPath(local) / rest)
+
+
+def held(paths):
+    """Return the model directories this host holds, of those a job names.
+
+    A build records the identity of the models it is shown, and every site then
+    checks its replica against it. A model that only a site holds is named by its
+    path alone: nothing reads it before the collector does.
+    """
+    return {role: path for role, path in paths.items() if Path(path).is_dir()}
+
+
+def model_paths(meta, mounts=None):
+    """Return where this host keeps each model whose identity the bundle records."""
+    paths = meta.get("model_paths", {})
+    known = meta.get("models", {})
+    require(known.keys() <= paths.keys(), "unbound model identity")
+    translated = {role: replica(path, mounts) for role, path in paths.items()}
+    require(
+        meta.get("image") or translated == paths, "model remapping needs a container"
+    )
+    return {role: translated[role] for role in known}
+
+
+def verify_models(meta, mounts=None, *, cache=None, proof=None):
+    paths = model_paths(meta, mounts)
+    if not paths:
+        return {}
+    # The collector reads a model inside what the site mounts for it.
+    within = {
+        paths[role]: (mount(meta["model_paths"][role], mounts) or (None, paths[role]))[
+            1
+        ]
+        for role in paths
+    }
+    stamps = identities(paths, hashes=False, within=within)
+    if proof is not None:
+        require(stamps == proof, "model replica changed after admission")
+    # This also applies to both worker checks, including an unchanged proof.
+    expected = meta["models"]
+    require(
+        identities(paths, cache=cache, within=within) == expected
+        and identities(paths, hashes=False, within=within) == stamps,
+        "changed model or draft contents",
+    )
+    return stamps
+
+
+def model_key(item):
+    identities_ = item.get("models", {})
+    require(
+        all(
+            isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+            for v in identities_.values()
+        ),
+        "invalid model digest",
+    )
+    require(
+        item.get("facts", {}).get("models", {}) == identities_,
+        "model evidence mismatch",
+    )
+    return fingerprint(identities_)
+
+
+def check_downloads(policy):
+    """Only a site can authorize a Hub repository, revision and client installation."""
+    require(
+        isinstance(policy, dict)
+        and {"python", "snapshots"}
+        <= policy.keys()
+        <= {"python", "snapshots", "private_cache"}
+        and isinstance(policy["python"], str)
+        and Path(policy["python"]).is_absolute()
+        and isinstance(policy["snapshots"], dict)
+        and all(
+            isinstance(model, str)
+            and re.fullmatch(r"[\w-]+/[\w.-]+", model)
+            and ".." not in model
+            and isinstance(revision, str)
+            and re.fullmatch("[a-f0-9]{40}", revision)
+            for model, revision in policy["snapshots"].items()
+        ),
+        "invalid model_downloads",
+    )
+    if "private_cache" in policy:
+        cache = policy["private_cache"]
+        require(
+            isinstance(cache, str)
+            and Path(cache).is_absolute()
+            and Path(cache).parent != Path(cache)
+            and ":" not in cache
+            and ".." not in Path(cache).parts,
+            "invalid model_downloads private_cache",
+        )
+
+
+def snapshot_path(model, revision):
+    return Path("models--" + model.replace("/", "--")) / "snapshots" / revision
+
+
+def snapshot_revisions(paths):
+    """Describe only pinned Hub targets. A different revision is a cache miss."""
+    revisions = {}
+    for role, path in paths.items():
+        if role.startswith("target/"):
+            model = role.removeprefix("target/")
+            revision = Path(path).name
+            if (
+                re.fullmatch("[a-f0-9]{40}", revision)
+                and Path(path).parts[-3:] == snapshot_path(model, revision).parts
+            ):
+                revisions[model] = revision
+    return revisions

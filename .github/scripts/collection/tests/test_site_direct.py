@@ -7,15 +7,15 @@ import socket
 from pathlib import Path
 
 import pytest
+from agent import worker
+from agent.site import Site
+from daemon.config import Paths
+from daemon.gateway import Client
+from daemon.reconciler import Reconciler
+from shared.bundle import describe_bundle, pack_bundle
+from shared.common import digest, read
+from shared.models import identities
 from conftest import executable, fake_bundle, gateway, staged
-from perfctl import worker
-from perfctl.build import describe_bundle
-from perfctl.common import digest, read
-from perfctl.delivery import pack_bundle
-from perfctl.models import identities
-from perfctl.site import Client, Site
-from simopus_collection_daemon.config import Paths
-from simopus_collection_daemon.reconciler import Reconciler
 
 REVISION = "c" * 40
 DIGEST = "5" * 64
@@ -305,7 +305,7 @@ def queue(lab, tmp_path, monkeypatch):
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     executable(tmp_path / "sbatch", f"echo sent >> {tmp_path}/sent\necho 77")
-    executable(tmp_path / "sacct", f'echo "77|perfctl-{intent["attempt"]}|PENDING"')
+    executable(tmp_path / "sacct", f'echo "77|pc-{intent["attempt"]}|PENDING"')
     executable(tmp_path / "squeue", "exit 0")
     return cfg, site, intent, archive
 

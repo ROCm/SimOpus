@@ -3,9 +3,10 @@
 import json
 
 import pytest
-from perfctl.common import digest
-from perfctl.site import Client, Site
-from simopus_collection_daemon.store import Conflict
+from agent.site import Site
+from daemon.gateway import Client
+from daemon.store import Conflict
+from shared.common import digest
 
 TINY = dict(input=dict(kind="profile", name="tiny"), simopus_revision="v1")
 

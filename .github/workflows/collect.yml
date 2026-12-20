@@ -33,7 +33,7 @@ on:
       runner:
         description: Label of the runners that may collect
         type: string
-        default: collect
+        default: collection-wait
       site:
         description: With a Collection Daemon, the site for all tasks
         type: string
@@ -69,7 +69,7 @@ on:
       runner:
         description: Label of the runners that may collect
         type: string
-        default: collect
+        default: collection-wait
       site:
         description: With a Collection Daemon, the site for all tasks
         type: string
@@ -101,7 +101,7 @@ defaults:
     shell: bash
 jobs:
   collect:
-    runs-on: ${{ inputs.runner || 'collect' }}
+    runs-on: ${{ inputs.runner || 'collection-wait' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     # The longest a job may run on a self-hosted runner.
@@ -192,7 +192,7 @@ jobs:
           # The remote site supplies its own PerfDB and delivers into a fresh directory.
           # A standalone runner needs the same fresh seed as a site worker.
           if [[ -z ${SIMOPUS_COLLECTION_SOCKET:-} ]]; then
-            python3 .github/scripts/collection/perfctl/seed.py "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite"
+            python3 .github/scripts/collection/daemon/helpers/seed.py "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite"
           fi
           # The command takes the runner's signals itself when the run is cancelled.
           exec python3 -m simopus collector --run "${job[@]}" --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"

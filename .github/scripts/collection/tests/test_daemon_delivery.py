@@ -17,16 +17,16 @@ import sys
 import threading
 import time
 from contextlib import closing, contextmanager, suppress
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from agent.site import Site
+from daemon import client, store
+from daemon.__main__ import main
+from daemon.store import Conflict
+from shared.common import digest, read
 from conftest import OFFLINE, container_site
-from perfctl.common import digest, read
-from perfctl.site import Site
-from simopus_collection_daemon import client, store
-from simopus_collection_daemon.__main__ import main
-from simopus_collection_daemon.store import Conflict
 from test_daemon_faults import (
     TINY,
     Slurm,
@@ -1060,7 +1060,7 @@ def test_service_stops_cleanly_and_a_killed_one_is_replaced(station, sock, tmp_p
     def serve():
         log = (tmp_path / f"service-{len(services)}.log").open("wb")
         service = subprocess.Popen(
-            [sys.executable, OFFLINE, "simopus_collection_daemon", "serve"]
+            [sys.executable, OFFLINE, "daemon", "serve"]
             + ["--config", str(tmp_path / "daemon.json")],
             stdout=log,
             stderr=log,
@@ -1446,7 +1446,7 @@ def test_actions_omit_private_diagnostics_and_keep_operator_details(
         assert (code, output) == (1, "status=NEEDS_ATTENTION\n")
         for text in (shown, summary):
             assert "test" in text and attempt in text
-            assert "simopus-collection-daemon failures r1" in text
+            assert "collection-daemon failures r1" in text
             assert "daemon host" in text
             assert "job       " not in text and "node      " not in text
         messages = [shown, summary]

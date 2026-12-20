@@ -1,5 +1,5 @@
 name: Validate Dashboard on the collection runner
-run-name: Validate Dashboard · all · 4835c24
+run-name: Validate Dashboard · all · 524713e · 20261220T110127Z
 on:
   push:
     branches: [ci/dashboard-collection-live]

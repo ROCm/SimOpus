@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from perfctl import worker
+from agent import worker
 
 IMAGE = "fixture@sha256:" + "e" * 64
 
@@ -62,7 +62,7 @@ esac
 def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
     tmp_path, monkeypatch, role
 ):
-    from perfctl import containers
+    from daemon import isolated
 
     commands = []
 
@@ -72,7 +72,7 @@ def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
 
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setenv("SIMOPUS_COLLECTION_TIMEOUT", "300")
-    containers.sandbox({"image": IMAGE, "environment": str(tmp_path)}, role)
+    isolated.sandbox({"image": IMAGE, "environment": str(tmp_path)}, role)
     (cmd, kwargs), (cleanup, _) = commands
     assert cmd[0:2] == ["docker", "run"] and "--network=none" in cmd
     assert "--read-only" in cmd and "--cap-drop=ALL" in cmd
@@ -81,7 +81,7 @@ def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
     assert any(x.startswith("--tmpfs=/tmp:") for x in cmd)
     assert 0 < int(cmd[cmd.index("KILL") + 1]) < kwargs["timeout"] < 300
     assert cleanup == ["docker", "rm", "--force", cmd[2].split("=", 1)[1]]
-    assert role in cmd and Path(cmd[-1]).name == "builder.json"
+    assert cmd[-3:] == ["/code/collection-daemon", role, "/builder/builder.json"]
     assert "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777" in cmd
     assert not any(x.split("=")[0] in LIMITS for x in cmd)
 
@@ -90,7 +90,7 @@ def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
 def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
     tmp_path, monkeypatch, role
 ):
-    from perfctl import containers
+    from daemon import isolated
 
     commands = []
     monkeypatch.setattr(
@@ -105,7 +105,7 @@ def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
         "limits": {"memory": "6g", "tmpfs": "2g"},
         "model_mounts": {"/models/hub": "/data/cache", "/models/own": "/srv/own"},
     }
-    containers.sandbox(settings, role)
+    isolated.sandbox(settings, role)
     cmd = commands[0]
     shown = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-v"][2:]
     built = ["/data/cache:/models/hub:ro", "/srv/own:/models/own:ro"]
@@ -115,10 +115,10 @@ def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
     assert "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777" in cmd
     for bad in ({"hub": "/data/cache"}, {"/models/hub": "cache"}, {"/a:b": "/c"}, []):
         with pytest.raises(ValueError, match="invalid model_mounts"):
-            containers.sandbox(dict(settings, model_mounts=bad), "builder")
+            isolated.sandbox(dict(settings, model_mounts=bad), "builder")
     nested = {"/models": "/data/cache", "/models/own": "/srv/own"}
     with pytest.raises(ValueError, match="inside another"):
-        containers.sandbox(dict(settings, model_mounts=nested), "builder")
+        isolated.sandbox(dict(settings, model_mounts=nested), "builder")
 
 
 LIMITS = ("--cpus", "--memory", "--memory-swap", "--pids-limit")
@@ -170,17 +170,17 @@ def test_measurement_mounts_the_directory_a_site_names_above_its_models(tmp_path
         job = str(tmp_path / "job.yaml")
         cmd, _ = worker.command(tmp_path, tmp_path / "work", meta, [*args, job])
         # The job is still named as the container sees the bundle.
-        assert cmd[-1] == "/perfctl/bundle/job.yaml"
+        assert cmd[-1] == "/collection-agent/bundle/job.yaml"
         return [cmd[i + 1] for i, x in enumerate(cmd) if x == "-v"]
 
     # The whole cache once, so that the links of both snapshots lead somewhere.
-    assert [v for v in volumes(["-m", "simopus"]) if "/perfctl" not in v] == [
+    assert [v for v in volumes(["-m", "simopus"]) if "/collection-agent" not in v] == [
         "/data/cache:/models/hub:ro",
         "/srv/extra:/weights/extra:ro",
         "/weights/same:/weights/same:ro",
     ]
     # The verifier reads no model.
-    assert all("/perfctl" in v for v in volumes(["bridge.py"]))
+    assert all("/collection-agent" in v for v in volumes(["bridge.py"]))
     # A path that no mount of the site holds is never mounted from the host.
     for bad in ("/models/hub/../../etc", "/elsewhere/model"):
         meta["model_paths"]["bad"] = bad
@@ -253,10 +253,12 @@ def test_sigterm_unwinds_the_installed_command(lab, tmp_path, monkeypatch, role)
     import json
     import time
 
+    from agent.site import Site
     from conftest import container_site, staged
-    from perfctl.site import Site
 
-    command = Path(__file__).resolve().parents[1] / "simopus-collection-daemon"
+    command = Path(__file__).resolve().parents[1] / (
+        "collection-agent" if role == "work" else "collection-daemon"
+    )
     settings = tmp_path / "settings.json"
     if role == "work":
         site = container_site(lab[1])
@@ -281,7 +283,7 @@ esac
 """)
     runtime.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    with subprocess.Popen([command, "site", role, settings, arg]) as proc:
+    with subprocess.Popen([command, role, settings, arg]) as proc:
         try:
             deadline = time.monotonic() + 4
             while not (tmp_path / "started").exists():
@@ -298,7 +300,7 @@ esac
 def test_bounded_command_receives_term_before_forced_cleanup(tmp_path):
     import sys
 
-    from perfctl.containers import bounded_run
+    from shared.containers import bounded_run
 
     marker = tmp_path / "cleaned"
     script = f"""
@@ -335,8 +337,8 @@ def test_collect_handles_exit_racing_the_group_signal(tmp_path, monkeypatch, ign
 
 
 def test_container_exit_124_before_deadline_is_a_collector_failure(lab, monkeypatch):
+    from agent.site import Site
     from conftest import container_site, staged
-    from perfctl.site import Site
 
     config = container_site(lab[1])
     gate = Site(config)
@@ -349,7 +351,7 @@ def test_container_exit_124_before_deadline_is_a_collector_failure(lab, monkeypa
 
 
 def test_docker_sandbox_refuses_a_podman_runtime(tmp_path, monkeypatch):
-    from perfctl import containers
+    from daemon import isolated
 
     monkeypatch.setenv("SIMOPUS_COLLECTION_TIMEOUT", "300")
     monkeypatch.setattr(
@@ -357,16 +359,16 @@ def test_docker_sandbox_refuses_a_podman_runtime(tmp_path, monkeypatch):
     )
     settings = dict(image=IMAGE, environment=str(tmp_path), runtime="podman")
     with pytest.raises(ValueError, match="Docker"):
-        containers.sandbox(settings, "builder")
+        isolated.sandbox(settings, "builder")
 
 
 def test_sandbox_and_worker_share_one_container_policy(tmp_path, monkeypatch):
-    from perfctl import containers
+    from daemon import isolated
 
     commands = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: commands.append(cmd))
     monkeypatch.setenv("SIMOPUS_COLLECTION_TIMEOUT", "300")
-    containers.sandbox(dict(image=IMAGE, environment=str(tmp_path)), "merger")
+    isolated.sandbox(dict(image=IMAGE, environment=str(tmp_path)), "merger")
     collect, _ = worker.command(
         tmp_path, tmp_path, dict(image=IMAGE, runtime="docker"), ["-m"]
     )
@@ -386,7 +388,7 @@ def test_sandbox_and_worker_share_one_container_policy(tmp_path, monkeypatch):
 def test_cleanup_captures_runtime_diagnostics_even_after_auto_removal(
     tmp_path, monkeypatch, capfd
 ):
-    from perfctl.containers import managed, run_options
+    from shared.containers import managed, run_options
 
     runtime = tmp_path / "docker"
     runtime.write_text('#!/bin/sh\necho "No such container" >&2\nexit "$RESULT"\n')

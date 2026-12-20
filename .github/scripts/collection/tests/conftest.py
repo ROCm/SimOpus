@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -8,12 +9,12 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-import pytest
 import offline
-from perfctl.build import describe_bundle, inspect_bundle, inventory
-from perfctl.common import digest, publish, require
-from perfctl.worker import execute
-
+import pytest
+from agent import worker
+from agent.worker import execute
+from shared.bundle import describe_bundle, inspect_bundle, inventory
+from shared.common import digest, publish, read, require
 
 offline.enable()
 OFFLINE = Path(__file__).with_name("offline.py")
@@ -37,6 +38,8 @@ def offline_commands(tmp_path, monkeypatch):
         "salloc",
         "podman",
         "docker",
+        "systemctl",
+        "loginctl",
         "gh",
     ):
         command = blocked / name
@@ -176,8 +179,8 @@ print(json.dumps(dict(status="collection_complete",invocation_id=1,runs=[dict(ru
 @pytest.fixture
 def station(lab, tmp_path):
     """A Daemon over the lab's manual site. Tests step its rounds by hand."""
-    from simopus_collection_daemon import config
-    from simopus_collection_daemon.daemon import Daemon
+    from daemon import config
+    from daemon.daemon import Daemon
 
     cfg, site, rev, head, _ = lab
     settings = dict(
@@ -212,9 +215,14 @@ def gateway(cfg, site, tmp_path, monkeypatch, ssh):
     if ssh:
         executable(
             tmp_path / "ssh",
-            f"exec {sys.executable} {OFFLINE} perfctl serve {settings}",
+            f"exec {sys.executable} {OFFLINE} agent serve {settings}",
         )
-        cfg["sites"]["test"] = {"ssh": "gateway", "nodes": site["nodes"]}
+        cfg["sites"]["test"] = dict(
+            ssh="gateway",
+            backend=site["backend"],
+            root=site["root"],
+            nodes=site["nodes"],
+        )
 
 
 def local(bundle, part, scratch, output):
@@ -287,7 +295,7 @@ index=args.index('--entrypoint')
 assert args[index+2]=={FIXTURE_IMAGE!r}
 payload=args[index+3:]
 for src,dest,mode in mounts:
-    if dest=='/perfctl/bundle':
+    if dest=='/collection-agent/bundle':
         os.environ['PYTHONPATH']=src+'/lib'
     payload=[arg.replace(dest,src) for arg in payload]
 os.execv(sys.executable,[sys.executable,*payload])
@@ -295,16 +303,45 @@ RUNTIME""",
     )
 
 
+def cpu_samples(monkeypatch, *timings):
+    """Stub samples in the pinned CLI subprocess without changing the bundle.
+
+    Explicit timings exercise individual launches. Split jobs use one millisecond
+    per sample and expose the number of devices requested by each part.
+    """
+    original = worker.collect
+    values = iter(timings)
+
+    def fixture(cmd, env, work, dest, direct):
+        # The command is validated before scratch exists. Install the fixture
+        # only when the worker is ready to launch the actual Collector CLI.
+        bundle = Path(env["PYTHONPATH"]).parent
+        shutil.copyfile(
+            Path(__file__).with_name("cpu_fixture.py"), work / "sitecustomize.py"
+        )
+        env["PYTHONPATH"] += os.pathsep + str(work)
+        if not timings:
+            gpus = read(dest / "intent.json")["spec"]["gpus"]
+            env["SIMOPUS_COLLECTION_TEST_DEVICES"] = str(max(1, gpus))
+        env["SIMOPUS_COLLECTION_TEST_SAMPLE_MS"] = str(next(values)) if timings else "1"
+        env["SIMOPUS_COLLECTION_TEST_FRAMEWORK"] = read(bundle / "bundle.json")[
+            "framework"
+        ]
+        return original(cmd, env, work, dest, direct)
+
+    monkeypatch.setattr(worker, "collect", fixture)
+
+
 def prepare(source, output, **options):
     """Run wheel integration tests through the same source capture as admission."""
-    from perfctl import build, revision
+    from daemon import build
 
     with tempfile.TemporaryDirectory() as tmp:
         mirror = Path(tmp) / "git"
         git(tmp, "init", "-q", "--bare", mirror)
         git(mirror, "fetch", "-q", source, "HEAD:refs/heads/main")
         pack = Path(tmp) / "source.pack"
-        record = revision.resolve(mirror, "main", capture=pack)
+        record = build.resolve_source(mirror, "main", capture=pack)
         return build.prepare(
             pack, output, captured=dict(record, recipe="a" * 64), **options
         )

@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from agent import worker
+from agent.site import Site
+from shared.common import read
 from conftest import executable, staged
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def allocation(lab, tmp_path, monkeypatch):
     intent = staged(lab)
     aid = intent["attempt"]
     Site(settings).submit(intent)
-    executable(tmp_path / "sacct", f'echo "41|perfctl-{aid}|FAILED"')
+    executable(tmp_path / "sacct", f'echo "41|pc-{aid}|FAILED"')
     return intent, Site(settings), aid
 
 
@@ -181,7 +181,7 @@ def test_recovery_defaults_to_measurement_runtime(allocation, monkeypatch, overr
         seen.append(site["runtime"])
         return {"state": "STAGED"}
 
-    monkeypatch.setattr("perfctl.site.execute", verify)
+    monkeypatch.setattr("agent.site.execute", verify)
     site.recover(intent)
     assert seen == [override or "docker"]
 
@@ -224,7 +224,7 @@ def test_bad_receipt_is_definitive_across_the_gateway(allocation, tmp_path):
 
 
 def test_attestation_does_not_follow_a_dangling_snapshot(allocation, tmp_path):
-    from perfctl.common import InvalidReceipt
+    from shared.common import InvalidReceipt
 
     intent, gate, aid = allocation
     (gate.folder(aid) / "staged.json").write_text("{}")
@@ -257,7 +257,7 @@ def test_receipt_reader_does_not_probe_the_path_before_opening(
         return
     work.mkdir(parents=True)
     target.write_text("{")
-    from perfctl.common import InvalidReceipt
+    from shared.common import InvalidReceipt
 
     if filename == "collector.json":
         with pytest.raises(InvalidReceipt, match=filename):
