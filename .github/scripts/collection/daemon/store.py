@@ -95,6 +95,7 @@ DERIVED = ("ACTIVE", "AGGREGATING", "NEEDS_ATTENTION")
 IN_FLIGHT = ("INTENT", "WAITING_FOR_SLOT", "QUEUED", "RUNNING", "UNKNOWN", "STAGED")
 OPEN = (*IN_FLIGHT, "SEALED")
 ALERT_AFTER = 3
+DASHBOARD_REQUEST_LIMIT = 100
 # A site alias cannot contain '*'. A single row also covers sites added later.
 ALL_SITES = "*"
 
@@ -188,23 +189,29 @@ def read_only(path):
 
 
 def read_queues(path):
-    """Read both queues and operator controls in the same transaction."""
+    """Read the newest admissions, their descendants and current operator controls."""
+    recent = "ORDER BY rowid DESC LIMIT ?"
+    tasks = f"WHERE request_id IN (SELECT request_id FROM requests {recent})"
+    attempts = f"WHERE task_id IN (SELECT task_id FROM tasks {tasks})"
     with read_only(path) as db:
 
-        def rows(table, order, omit):
+        def rows(table, selection, omit):
             # The status page needs neither submitted inputs nor result manifests.
             columns = [
                 f"NULL AS {column}" if key in omit else column
                 for column, key, _ in TABLES[table]
             ]
             columns.extend(("version", "created", "updated"))
-            sql = f"SELECT {', '.join(columns)} FROM {table} ORDER BY {order}"
-            return [record(table, row) for row in db.execute(sql)]
+            sql = f"SELECT {', '.join(columns)} FROM {table} {selection}"
+            return [
+                record(table, row)
+                for row in db.execute(sql, (DASHBOARD_REQUEST_LIMIT,))
+            ]
 
         return (
-            rows("requests", "rowid DESC", {"submission", "manifest", "delivery"}),
-            rows("tasks", "request_id, position", {"accepted"}),
-            rows("attempts", "rowid", {"result"}),
+            rows("requests", recent, {"submission", "manifest", "delivery"}),
+            rows("tasks", f"{tasks} ORDER BY request_id, position", {"accepted"}),
+            rows("attempts", f"{attempts} ORDER BY rowid", {"result"}),
             dict(db.execute("SELECT site, since FROM paused_sites")),
             {
                 (site, node): since

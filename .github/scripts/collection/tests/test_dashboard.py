@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from daemon import __main__ as cli
-from daemon import dashboard
+from daemon import dashboard, store
 from daemon.dashboard import (
     DashboardServer,
     read_snapshot,
@@ -258,6 +258,42 @@ def test_read_snapshot_queue_a_queue_b_and_wait_reasons(tmp_path):
     assert cluster_nodes["node2"]["excluded"] is True
 
 
+def test_snapshot_reads_only_the_latest_100_requests_and_their_descendants(
+    tmp_path, monkeypatch
+):
+    db_path, cfg_path = _seed_store(tmp_path)
+    writer = SchedulerStore(db_path)
+    try:
+        template = writer.get_request("r12345-bbb")
+        for n in range(99):
+            writer.submit_request(f"new-{n}", {}, template["resolved"])
+        # A later update must not move the oldest request into the window.
+        writer.save_request(dict(writer.get_request("r12345-aaa"), detail="changed"))
+    finally:
+        writer.close()
+
+    decoded = []
+    original = store.record
+
+    def track(table, row):
+        item = original(table, row)
+        decoded.append((table, item["id"]))
+        return item
+
+    monkeypatch.setattr(store, "record", track)
+    snap = read_snapshot(db_path, cfg_path)
+    ids = [f"new-{n}" for n in reversed(range(99))] + ["r12345-bbb"]
+    assert [r["id"] for r in snap["requests"]] == ids
+    assert decoded == [("requests", rid) for rid in ids] + [("tasks", "t4")]
+    assert [t["id"] for t in snap["queue_b"]] == ["t4"]
+    assert snap["summary"]["queue_a_total"] == 100
+    assert snap["summary"]["running_gpus"] == 0
+    assert snap["summary"]["queued_gpus"] == 1
+    sites = {s["alias"]: s for s in snap["sites"]}
+    assert sites["cluster"]["in_flight"] == 0
+    assert sites["local"]["paused"]
+
+
 def test_pool_assignment_and_reroute_keep_previous_attempt_in_history(tmp_path):
     db_path, cfg_path = _seed_store(tmp_path)
     store = SchedulerStore(db_path)
@@ -345,6 +381,9 @@ def test_http_server_endpoints(tmp_path):
         html = resp.read().decode("utf-8")
         assert "SimOpus Collection Queue Status" in html
         assert "READ-ONLY SQLITE" in html
+        assert "自动刷新 (1 分钟)" in html
+        assert "setInterval(refresh, 60000)" in html
+        assert "最新 ${s.queue_a_limit} 个请求" in html and "全部历史记录" not in html
         assert "expanded: new Set()" in html
         assert "Asia/Shanghai" in html
         assert html.count("更新 (北京时间)") == 2
@@ -354,6 +393,7 @@ def test_http_server_endpoints(tmp_path):
         resp = conn.getresponse()
         assert resp.status == 200
         payload = json.loads(resp.read())
+        assert payload["summary"]["queue_a_limit"] == 100
         assert payload["summary"]["queue_a_total"] == 2
         assert len(payload["queue_b"]) == 4
 

@@ -21,7 +21,15 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config
-from .store import ALL_SITES, IN_FLIGHT, alerting, paused_since, read_only, read_queues
+from .store import (
+    ALL_SITES,
+    DASHBOARD_REQUEST_LIMIT,
+    IN_FLIGHT,
+    alerting,
+    paused_since,
+    read_only,
+    read_queues,
+)
 
 log = logging.getLogger("daemon.dashboard")
 
@@ -374,7 +382,7 @@ def _request_wait_reason(request: dict, task_rows: list[dict]) -> str:
 
 
 def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
-    """Read a complete Queue A / Queue B snapshot directly from scheduler.sqlite."""
+    """Summarize the latest Queue A requests and their Queue B work."""
     now_dt = _utc_now()
     cfg = _load_site_config(config_path)
     sites_cfg = cfg.get("sites", {}) if isinstance(cfg.get("sites"), dict) else {}
@@ -579,6 +587,7 @@ def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
         },
         "summary": {
             "dispatch_paused": ALL_SITES in paused_sites,
+            "queue_a_limit": DASHBOARD_REQUEST_LIMIT,
             "queue_a_total": len(requests_out),
             "queue_a_active": sum(1 for r in requests_out if r["is_active"]),
             "queue_a_by_status": dict(req_counts),
@@ -798,24 +807,25 @@ tr:hover td { background: rgba(88,166,255,0.04); }
     </div>
     <div class="controls">
       <span class="muted mono" id="last-updated">-</span>
-      <label class="muted"><input type="checkbox" id="auto-refresh" checked> 自动刷新 (5s)</label>
+      <label class="muted"><input type="checkbox" id="auto-refresh" checked> 自动刷新 (1 分钟)</label>
       <button id="refresh-btn">立即刷新</button>
     </div>
   </header>
 
   <div class="error-banner" id="error-banner"></div>
+  <p class="muted" id="scope"></p>
   <div class="kpi-grid" id="kpi-grid"></div>
   <div class="sites-grid" id="sites-grid"></div>
 
   <div class="toolbar">
     <div class="tabs">
       <button class="active" data-tab="tree">队列 A → 队列 B 树形视图</button>
-      <button data-tab="flat">队列 B 全局调度视图</button>
+      <button data-tab="flat">队列 B 调度视图</button>
     </div>
     <div class="filters">
       <select id="status-filter">
         <option value="active">仅看活跃 / 异常</option>
-        <option value="all">全部历史记录</option>
+        <option value="all">窗口内全部记录</option>
         <option value="NEEDS_ATTENTION">仅看 NEEDS_ATTENTION</option>
         <option value="DELIVERED">仅看 DELIVERED / READY</option>
         <option value="ABORTED">中止中 / 非正常中止</option>
@@ -896,6 +906,8 @@ function submitLabel(t) {
 
 function renderKPIs(data) {
   const s = data.summary;
+  document.getElementById('scope').textContent =
+    `仅显示队列 A 最新 ${s.queue_a_limit} 个请求及其任务和执行记录。站点、节点和 GPU 用量仅统计这些请求。`;
   const qb = s.queue_b_by_status || {};
   const kpis = [
     { label: 'Queue A 活跃工作流', value: s.queue_a_active, sub: `总计 ${s.queue_a_total} 条提交` },
@@ -1153,7 +1165,7 @@ async function refresh() {
 function schedule() {
   if (state.timer) clearInterval(state.timer);
   if (document.getElementById('auto-refresh').checked) {
-    state.timer = setInterval(refresh, 5000);
+    state.timer = setInterval(refresh, 60000);
   }
 }
 
