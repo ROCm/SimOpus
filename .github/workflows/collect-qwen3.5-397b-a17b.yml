@@ -1,4 +1,4 @@
-name: Collect Qwen3.5-397B-A17B
+name: collect-qwen3.5-397b-a17b
 on:
   workflow_dispatch:
   workflow_call:

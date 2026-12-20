@@ -526,7 +526,7 @@ the node unless the request names one or the daemon uses live placement.
 ### Slurm node placement
 
 Add `placement` to the daemon site's `features` and list the site's permitted
-nodes in both settings files. Leave node exclusions out of the launcher.
+nodes in the site entry. Leave node exclusions out of the launcher.
 The gateway reads Slurm state, GPU, CPU, memory and partition membership. It
 sizes each task with the same policy that generates its submission flags,
 including overrides and the GPU used to give a host timer device visibility.
@@ -649,13 +649,13 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 
 Each model workflow `collect-<job>.yml` runs the matching
 `.github/scripts/collection/jobs/<job>.yaml`. Start it directly or run
-**Collect Dashboard** (`collect-dashboard.yml`) to call all eight in parallel.
-Each model workflow calls `collect.yml` on a `collect` runner, requests the
+**collect-dashboard** (`collect-dashboard.yml`) to call all eight in parallel.
+Each model workflow calls `collect.yml` on a `collection-wait` runner, requests the
 `cluster` site and returns the ID of its own artifact. A failed job leaves
 the others running.
 
 After all eight jobs succeed, the parent downloads those exact artifacts
-into separate directories on a `collect` runner. It checks their workflow
+into separate directories on a `collection-short` runner. It checks their workflow
 run, source revision, configuration and file digests, then merges every
 listed PerfDB, including any separate task files. The parent uploads
 `perfdb-dashboard-<run_id>-<run_attempt>` with `perfdb.sqlite` and a
@@ -703,10 +703,9 @@ and image to use.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
-the operator CLI. Give the runners that collect the `collect` label. A
-job holds its runner until the collection ends. Give one runner that
-reaches the socket the `collect-control` label for the three control
-workflows, and restrict access to all of them.
+the operator CLI. A `collection-wait` job holds its runner until the collection ends.
+The three controls and the Dashboard merge share the `collection-short`
+pool. Restrict access to both pools.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

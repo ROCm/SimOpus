@@ -6,7 +6,7 @@ permissions: {}
 
 jobs:
   pause:
-    runs-on: [collect-control]
+    runs-on: [collection-short]
     timeout-minutes: 10
     steps:
       - name: Pause Queue B dispatch and finish submitted jobs

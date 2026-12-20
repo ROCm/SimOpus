@@ -33,7 +33,7 @@ on:
       runner:
         description: Label of the runners that may collect
         type: string
-        default: collect
+        default: collection-wait
       site:
         description: With a Collection Daemon, the site for all tasks
         type: string
@@ -69,7 +69,7 @@ on:
       runner:
         description: Label of the runners that may collect
         type: string
-        default: collect
+        default: collection-wait
       site:
         description: With a Collection Daemon, the site for all tasks
         type: string
@@ -101,7 +101,7 @@ defaults:
     shell: bash
 jobs:
   collect:
-    runs-on: ${{ inputs.runner || 'collect' }}
+    runs-on: ${{ inputs.runner || 'collection-wait' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     # The longest a job may run on a self-hosted runner.

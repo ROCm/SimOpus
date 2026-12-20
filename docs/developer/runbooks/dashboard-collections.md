@@ -6,15 +6,15 @@ their collections cover and what a prediction from a PerfDB collected on a host 
 
 [Run a collection](standard-collection.md) has the commands of a collection.
 
-In GitHub Actions, run [Collect Dashboard](../../../.github/workflows/collect-dashboard.yml)
+In GitHub Actions, run [collect-dashboard](../../../.github/workflows/collect-dashboard.yml)
 to start the five model workflows and the three Flash workflows in parallel.
 For one [Dashboard job](../../../.github/scripts/collection/jobs/), start its model
-workflow directly, for example [Collect DeepSeek-R1-0528-MXFP4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
+workflow directly, for example [collect-deepseek-r1-0528-mxfp4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
 Each publishes its own PerfDB
 and manifest identifying the revision and input file used to build its plan.
 
 When all eight succeed, download `perfdb-dashboard-<run_id>-<run_attempt>`
-from **Artifacts** on the **Collect Dashboard** run page. It contains the
+from **Artifacts** on the **collect-dashboard** run page. It contains the
 combined `perfdb.sqlite` and a `manifest.json` mapping each original run ID
 to its ID in the combined file. The original artifacts stay on the same page.
 

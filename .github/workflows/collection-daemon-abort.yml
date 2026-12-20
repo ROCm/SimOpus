@@ -6,7 +6,7 @@ permissions: {}
 
 jobs:
   abort:
-    runs-on: [collect-control]
+    runs-on: [collection-short]
     timeout-minutes: 10
     steps:
       - name: Pause Queue B and stop submitted jobs on all sites

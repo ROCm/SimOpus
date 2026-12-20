@@ -1,4 +1,4 @@
-name: Collect DeepSeek-R1-0528-MXFP4
+name: collect-deepseek-r1-0528-mxfp4
 on:
   workflow_dispatch:
   workflow_call:

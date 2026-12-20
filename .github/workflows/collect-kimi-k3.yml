@@ -1,4 +1,4 @@
-name: Collect Kimi-K3
+name: collect-kimi-k3
 on:
   workflow_dispatch:
   workflow_call:

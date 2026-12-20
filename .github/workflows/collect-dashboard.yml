@@ -1,4 +1,4 @@
-name: Collect Dashboard
+name: collect-dashboard
 on:
   workflow_dispatch:
   workflow_call:
@@ -35,7 +35,7 @@ jobs:
   merge:
     name: Merge Dashboard PerfDB
     needs: [r1, r1_mxfp4, glm, qwen, kimi, flash_tp2, flash_tp4, flash_prompt]
-    runs-on: collect
+    runs-on: collection-short
     timeout-minutes: 30
     defaults:
       run:

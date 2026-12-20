@@ -1,4 +1,4 @@
-name: Collect DeepSeek-R1
+name: collect-deepseek-r1
 on:
   workflow_dispatch:
   workflow_call:

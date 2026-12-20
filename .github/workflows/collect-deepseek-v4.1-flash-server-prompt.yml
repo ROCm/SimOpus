@@ -1,4 +1,4 @@
-name: Collect DeepSeek-V4.1-Flash server prompt
+name: collect-deepseek-v4.1-flash-server-prompt
 on:
   workflow_dispatch:
   workflow_call:

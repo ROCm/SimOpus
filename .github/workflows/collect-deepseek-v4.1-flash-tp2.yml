@@ -1,4 +1,4 @@
-name: Collect DeepSeek-V4.1-Flash TP2
+name: collect-deepseek-v4.1-flash-tp2
 on:
   workflow_dispatch:
   workflow_call:

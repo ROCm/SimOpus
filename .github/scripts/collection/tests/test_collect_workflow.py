@@ -193,7 +193,7 @@ def test_collect_workflow_takes_the_same_inputs_from_callers_and_the_form():
         assert keys["description"].startswith("With a Collection Daemon, ") == (
             key in HINTS
         )
-    assert mapping(call["runner"], 8)["default"] == "collect"
+    assert mapping(call["runner"], 8)["default"] == "collection-wait"
     for key in ("node", "partition", "reservation", "request", "profile"):
         assert f"      {key}:" not in COLLECT.header
 
@@ -202,7 +202,7 @@ def test_collect_workflow_delegates_placement_to_the_command():
     assert list(COLLECT.jobs) == ["collect"]
     job = COLLECT.jobs["collect"]
     # Any runner with the label collects, whatever serves it.
-    assert job["runs-on"] == "${{ inputs.runner || 'collect' }}"
+    assert job["runs-on"] == "${{ inputs.runner || 'collection-wait' }}"
     assert {"if", "needs", "container", "services"}.isdisjoint(job)
     # The Daemon's client is the command's business, never the workflow's.
     code = "".join(map(script, COLLECT.steps("collect", runs=True)))
@@ -479,7 +479,7 @@ def test_daemon_workflow_controls_all_sites_on_a_dedicated_runner(operation):
     assert workflow["on"] == {"workflow_dispatch": ""}
     assert workflow["permissions"] == {}
     (job,) = workflow["jobs"].values()
-    assert job["runs-on"] == ["collect-control"]
+    assert job["runs-on"] == ["collection-short"]
     assert job["timeout-minutes"] == "10"
     (step,) = job["steps"]
     assert step["shell"] == "bash" and "uses" not in step
@@ -512,6 +512,7 @@ def test_collection_of_a_job_file_calls_the_collect_workflow_once_with_the_file(
     from collection_daemon import client
 
     config = yaml.load(caller.read_text(), Loader=yaml.BaseLoader)
+    assert config["name"] == caller.stem
     # Started by hand, with what the checkout of the called workflow needs. The
     # form offers nothing to choose.
     assert config["on"] == {"workflow_dispatch": ""}
@@ -572,13 +573,14 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
         return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
 
     workflow = load(DASHBOARD)
+    assert workflow["name"] == DASHBOARD.stem
     assert workflow["on"] == {"workflow_call": "", "workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     merge = jobs.pop("merge")
     assert len(jobs) == len({job["name"] for job in jobs.values()}) == 8
     assert sorted(merge["needs"]) == sorted(jobs)
-    assert merge["runs-on"] == "collect"
+    assert merge["runs-on"] == "collection-short"
     assert "if" not in merge and "continue-on-error" not in merge
     assert not list(DASHBOARD.parent.glob(f"{DASHBOARD.stem}-*.yml"))
     output = "${{ jobs.collect.outputs.artifact_id }}"
@@ -593,7 +595,7 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
         path = DASHBOARD.with_name(f"collect-{job['name']}.yml")
         assert job == {"name": job["name"], "uses": f"./{path}"}
         child = load(path)
-        assert child["name"].lower().replace(" ", "-") == path.stem
+        assert child["name"] == path.stem
         assert child["permissions"] == workflow["permissions"]
         assert child["on"]["workflow_dispatch"] == ""
         call = child["on"]["workflow_call"]

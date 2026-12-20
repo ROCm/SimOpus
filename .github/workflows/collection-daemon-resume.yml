@@ -6,7 +6,7 @@ permissions: {}
 
 jobs:
   resume:
-    runs-on: [collect-control]
+    runs-on: [collection-short]
     timeout-minutes: 10
     steps:
       - name: Resume Queue B dispatch and requeue aborted tasks
