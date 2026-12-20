@@ -6,8 +6,8 @@ import os
 from threading import Barrier, Event
 
 import pytest
-from perfctl import models
-from perfctl.common import digest, encode
+from collection_shared import models
+from collection_shared.common import digest, encode
 from test_models import same_metadata
 
 WORKERS = "SIMOPUS_COLLECTION_MODEL_HASH_WORKERS"

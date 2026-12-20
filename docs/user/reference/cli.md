@@ -284,7 +284,7 @@ A prediction reads the `completed` runs its recipe names; see
 
 Where `SIMOPUS_COLLECTION_SOCKET` names the socket of a
 [Collection Daemon](../../../.github/scripts/collection/README.md#collecting-through-simopus-collector---run)
-and the Daemon's client, `simopus-collection-daemon`, is on the search path,
+and the Daemon's client, `collection-daemon`, is on the search path,
 `collector --run` gives its collection to the Daemon. The Daemon collects the job
 on the sites it schedules, in place of this machine. The command waits, leaves the
 result in the PerfDB directory and ends with the exit status of the client. The

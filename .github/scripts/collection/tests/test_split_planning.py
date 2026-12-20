@@ -7,10 +7,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_daemon import build
+from collection_daemon.build import InputError
+from collection_shared.bundle import inspect_bundle
+from collection_shared.common import digest, read
 from conftest import local, prepare
-from perfctl import build, worker
-from perfctl.build import InputError, inspect_bundle
-from perfctl.common import digest, read
 from test_upstream import run_helper
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")

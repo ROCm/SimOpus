@@ -20,7 +20,7 @@ from simopus.utils.environment import getenv
 from simopus.utils.streams import write_text
 
 SOCKET_ENVIRONMENT = "SIMOPUS_COLLECTION_SOCKET"
-CLIENT = "simopus-collection-daemon"
+CLIENT = "collection-daemon"
 # The exit status of the client when no Daemon answers on the socket.
 NO_DAEMON = 3
 

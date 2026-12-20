@@ -3,10 +3,11 @@
 import os
 
 import pytest
+from collection_agent import batch
+from collection_agent.site import Site
+from collection_daemon.gateway import Client
+from collection_shared.common import read
 from conftest import container_site, executable, gateway, staged
-from perfctl import batch
-from perfctl.common import read
-from perfctl.site import Client, Site
 
 AID = "b" * 32
 POLICY = dict(
@@ -32,7 +33,7 @@ SITE = dict(
 # Recorded from the release without overrides, for SITE and an attempt on node1.
 LEADING = [
     "--job-name=pc-" + AID,
-    "--comment=perfctl-" + AID,
+    "--comment=collection-agent-" + AID,
     "--nodes=1",
     "--ntasks=1",
     "--nodelist=node1",
@@ -250,7 +251,7 @@ def queue(lab, tmp_path, monkeypatch):
     site["overrides"] = POLICY
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     executable(tmp_path / "sbatch", f'echo "$*" >> {tmp_path}/calls\necho 320')
-    executable(tmp_path / "sacct", f'echo "320|perfctl-{AID}|PENDING"')
+    executable(tmp_path / "sacct", f'echo "320|collection-agent-{AID}|PENDING"')
     executable(tmp_path / "squeue", "exit 0")
     return cfg, site, tmp_path / "calls"
 

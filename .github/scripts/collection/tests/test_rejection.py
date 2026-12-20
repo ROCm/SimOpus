@@ -2,8 +2,9 @@
 
 import fcntl
 
+from collection_agent.site import Site
+from collection_daemon.gateway import Client
 from conftest import staged
-from perfctl.site import Client, Site
 
 
 def test_stale_submitter_cannot_revive_a_refused_intent(lab):

@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import container_site, fake_runtime, executable, staged
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
-from perfctl.worker import command
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_agent.worker import command
+from collection_shared.common import read
+from conftest import container_site, executable, fake_runtime, staged
 
 
 def native_site(lab, tmp_path, monkeypatch, backend):
@@ -56,7 +56,7 @@ def test_direct_slot_stays_locked_until_the_detached_worker_exits(
     executable(
         Path(s["worker"]),
         f"while [ ! -f {go} ]; do sleep .05; done\n"
-        f'exec {sys.executable} -m perfctl work {settings} "$1"',
+        f'exec {sys.executable} -m collection_agent work {settings} "$1"',
     )
     gate = Site(s)
     one = staged(lab)
@@ -95,7 +95,7 @@ echo 441""",
     assert read(folder / "job.json") == "441"
     receipt = tmp_path / "args"
     args = receipt.read_text()
-    assert "perfctl-" + a["attempt"] in args
+    assert "collection-agent-" + a["attempt"] in args
     assert "--nodelist=node1" in args and "--partition=compute" in args
     assert "--account=lab" in args
     assert "--exclusive" not in args
@@ -216,7 +216,7 @@ def test_direct_cancellation_before_measurement(lab, tmp_path, monkeypatch):
     executable(
         Path(s["worker"]),
         f"while [ ! -f {go} ]; do sleep .05; done\n"
-        f'exec {sys.executable} -m perfctl work {config} "$1"',
+        f'exec {sys.executable} -m collection_agent work {config} "$1"',
     )
     intent = staged(lab)
     aid = intent["attempt"]

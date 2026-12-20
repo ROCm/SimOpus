@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
+from collection_agent import batch, checkpoints
+from collection_agent.site import Site
+from collection_daemon import client
+from collection_daemon.store import Conflict
+from collection_shared import models
+from collection_shared.common import read
 from conftest import executable
-from perfctl import batch, models
-from perfctl.common import read
-from perfctl.site import Site
-from simopus_collection_daemon import client
-from simopus_collection_daemon.store import Conflict
 from test_daemon_faults import TINY, Slurm, as_operator, site_calls, task, unreachable
 
 MODEL = "org/model"
@@ -105,7 +106,7 @@ def test_prefer_matching_snapshot_and_account_for_pending_and_running(cluster):
     # Running jobs are already accounted for in AllocTRES, even when the
     # daemon has not yet heard about the transition from QUEUED.
     aid = task(daemon)["attempt"]
-    executable(queue.root / "squeue", f"echo 'perfctl-{aid}|RUNNING'")
+    executable(queue.root / "squeue", f"echo 'collection-agent-{aid}|RUNNING'")
     daemon.handler.submit(TINY | {"request": "r5"})
     daemon.round()
     assert task(daemon, "r5")["node"] == "node2"
@@ -135,14 +136,14 @@ def test_new_cache_information_supersedes_an_old_hint(cluster, monkeypatch):
 
     monkeypatch.setenv("HF_TOKEN", "hidden")
     with monkeypatch.context() as patch:
-        patch.setattr(models.subprocess, "check_output", observed)
+        patch.setattr(checkpoints.subprocess, "check_output", observed)
         for index, present in [(1, True), (2, False)]:
-            models.report_cache(settings, f"node{index}")
+            checkpoints.report_cache(settings, f"node{index}")
     daemon = start()
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
     assert task(daemon)["node"] == "node1"
-    assert not models.cache_hints(settings, "node2")[MODEL]["weights"]
+    assert not checkpoints.cache_hints(settings, "node2")[MODEL]["weights"]
 
 
 def test_no_room_or_unavailable_inventory_does_not_claim_a_task(cluster, monkeypatch):
@@ -265,7 +266,9 @@ def test_busy_fixed_reservation_queues_once_without_cache_pin(cluster, monkeypat
     with pytest.raises(ValueError, match="outside the approved"):
         Site(settings).work(attempt["id"])
     monkeypatch.setenv("SLURMD_NODENAME", "node1")
-    monkeypatch.setattr("perfctl.site.execute", lambda *args, **kwargs: args[3])
+    monkeypatch.setattr(
+        "collection_agent.site.execute", lambda *args, **kwargs: args[3]
+    )
     assert Site(settings).work(attempt["id"]) == attempt["intent"]
 
 

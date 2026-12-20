@@ -8,9 +8,9 @@ unknown for ever. A site can let the controller answer while it still remembers.
 import os
 
 import pytest
+from collection_agent.site import Site
+from collection_daemon import reconciler
 from conftest import container_site, executable, staged
-from perfctl.site import Site
-from simopus_collection_daemon import reconciler
 from test_daemon_faults import TINY, Slurm, task
 
 
@@ -22,7 +22,7 @@ def record(aid, state, job="320", **changes):
         UserId="collector(1000)",
         JobState=state,
         Reason="None",
-        Comment="perfctl-" + aid,
+        Comment="collection-agent-" + aid,
         Command="/fake-worker " + aid,
     )
     fields.update(changes)
@@ -118,7 +118,7 @@ def test_daemon_ends_a_cancelled_job_that_only_the_controller_remembers(
     (queue.root / "queue").write_text("")
     daemon.round()
     attempt = task(daemon)["attempt"]
-    (queue.root / "queue").write_text(f"300|perfctl-{attempt}|PENDING\n")
+    (queue.root / "queue").write_text(f"300|collection-agent-{attempt}|PENDING\n")
     daemon.round()
     assert task(daemon)["status"] == "QUEUED"
     daemon.handler.cancel("r1")
@@ -146,7 +146,7 @@ def test_daemon_stops_asking_about_a_cancelled_job_nobody_can_describe(
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
     attempt = task(daemon)["attempt"]
-    (queue.root / "queue").write_text(f"300|perfctl-{attempt}|RUNNING\n")
+    (queue.root / "queue").write_text(f"300|collection-agent-{attempt}|RUNNING\n")
     daemon.round()
     daemon.handler.cancel("r1")
     daemon.round()

@@ -1,8 +1,8 @@
 """Controller policy owns the SSH client settings on every runner."""
 
 import pytest
-from perfctl import delivery
-from perfctl.site import Client
+from collection_daemon import gateway
+from collection_daemon.gateway import Client
 
 
 def check_transport(cmd, config, command):
@@ -31,10 +31,10 @@ def test_site_route_is_independent_of_payload(tmp_path, monkeypatch, custom):
         endpoint["ssh_config"] = str(config)
 
     def observe(cmd, **kwargs):
-        check_transport(cmd, config, "perfctl-site")
+        check_transport(cmd, config, "collection-agent-site")
         return b'{"state":"UNKNOWN"}'
 
-    monkeypatch.setattr("perfctl.site.subprocess.check_output", observe)
+    monkeypatch.setattr("collection_daemon.gateway.subprocess.check_output", observe)
     result = Client(endpoint).call("observe", {"ssh": "other", "ssh_config": "/other"})
     assert result["state"] == "UNKNOWN"
 
@@ -42,4 +42,4 @@ def test_site_route_is_independent_of_payload(tmp_path, monkeypatch, custom):
 @pytest.mark.parametrize("path", [None, False, "", "relative"])
 def test_invalid_config_cannot_fall_back_to_user_settings(path):
     with pytest.raises(ValueError, match="SSH configuration"):
-        delivery.ssh({"ssh": "gateway", "ssh_config": path}, "perfctl-site")
+        gateway.ssh({"ssh": "gateway", "ssh_config": path}, "collection-agent-site")

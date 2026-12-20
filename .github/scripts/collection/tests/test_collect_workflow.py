@@ -134,7 +134,7 @@ def run(tmp_path):
     """Run one shell step as a runner does, with the stand-ins on the path."""
     for folder in ("bin", "work", "temp"):
         (tmp_path / folder).mkdir()
-    for name, body in (("python3", PYTHON), ("simopus-collection-daemon", CLIENT)):
+    for name, body in (("python3", PYTHON), ("collection-daemon", CLIENT)):
         (tmp_path / "bin" / name).write_text(body)
         (tmp_path / "bin" / name).chmod(0o700)
 
@@ -206,7 +206,7 @@ def test_collect_workflow_delegates_placement_to_the_command():
     assert {"if", "needs", "container", "services"}.isdisjoint(job)
     # The Daemon's client is the command's business, never the workflow's.
     code = "".join(map(script, COLLECT.steps("collect", runs=True)))
-    assert "simopus-collection-daemon" not in code
+    assert "collection-daemon" not in code
     assert "--init" not in code
     assert re.findall(r"python3 -m simopus (\S+ \S+)", code) == [
         "collector --run",
@@ -384,7 +384,7 @@ def test_collect_workflow_collects_with_the_code_of_the_checkout(run):
     assert done.calls == [
         [
             path,
-            ".github/scripts/collection/perfctl/seed.py",
+            ".github/scripts/collection/collection_daemon/helpers/seed.py",
             str(result / "perfdb.sqlite"),
         ],
         [path, "-m", "simopus", "collector", "--run"]
@@ -485,7 +485,7 @@ def test_daemon_workflow_controls_all_sites_on_a_dedicated_runner(operation):
     assert step["shell"] == "bash" and "uses" not in step
     assert step["run"].splitlines() == [
         "set -euo pipefail",
-        f"simopus-collection-daemon {operation}",
+        f"collection-daemon {operation}",
     ]
 
 
@@ -495,7 +495,7 @@ def test_daemon_workflow_controls_all_sites_on_a_dedicated_runner(operation):
 def test_control_step_runs_the_bare_command_and_propagates_failure(
     run, operation, exit_code
 ):
-    from simopus_collection_daemon.__main__ import parser
+    from collection_daemon.__main__ import parser
 
     workflow = Workflow(WORKFLOW.with_name(f"collection-daemon-{operation}.yml"))
     done = run(workflow, operation, 0, EXIT=str(exit_code))
@@ -509,7 +509,7 @@ def test_collection_of_a_job_file_calls_the_collect_workflow_once_with_the_file(
     caller,
 ):
     import yaml
-    from simopus_collection_daemon import client
+    from collection_daemon import client
 
     config = yaml.load(caller.read_text(), Loader=yaml.BaseLoader)
     # Started by hand, with what the checkout of the called workflow needs. The

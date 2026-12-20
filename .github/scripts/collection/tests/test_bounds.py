@@ -3,9 +3,9 @@
 import sys
 
 import pytest
-from perfctl import worker
-from perfctl.common import InvalidReceipt
-from simopus_collection_daemon import isolated
+from collection_agent import worker
+from collection_daemon import isolated
+from collection_shared.common import InvalidReceipt
 
 
 def test_oversized_receipt_and_snapshot_are_rejected_before_copy(tmp_path, monkeypatch):
@@ -54,8 +54,8 @@ def test_offline_command_caps_reply_and_keeps_only_the_error_tail(monkeypatch):
 
 
 def test_verifier_timeout_keeps_staged_bytes_and_mismatch_caps_log(lab, monkeypatch):
+    from collection_agent.site import Site
     from conftest import staged
-    from perfctl.site import Site
 
     gate = Site(lab[1])
     real = worker.command
@@ -90,8 +90,8 @@ def test_verifier_timeout_keeps_staged_bytes_and_mismatch_caps_log(lab, monkeypa
 
 @pytest.mark.parametrize("oversized_line", [False, True])
 def test_only_the_final_report_line_has_a_size_limit(lab, monkeypatch, oversized_line):
+    from collection_agent.site import Site
     from conftest import staged
-    from perfctl.site import Site
 
     gate = Site(lab[1])
     intent = staged(lab)

@@ -5,11 +5,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perfctl import delivery, site, worker  # noqa: E402
+from collection_agent import install, site, worker  # noqa: E402
+from collection_shared import settings  # noqa: E402
 
 container_command = worker.command
 approve = worker.approved_image
-check_package = delivery.check_installation
+check_package = install.check_installation
 
 
 class LabSite(site.Site):
@@ -66,10 +67,10 @@ def command(root, work, meta, args):
 
 
 def enable():
-    site.BACKENDS += ("manual",)
+    settings.BACKENDS += ("manual",)
     site.Site = LabSite
     site.approved_image = worker.approved_image = approved_image
-    delivery.check_installation = check_installation
+    install.check_installation = check_installation
     worker.command = command
 
 

@@ -192,7 +192,7 @@ jobs:
           # The remote site supplies its own PerfDB and delivers into a fresh directory.
           # A standalone runner needs the same fresh seed as a site worker.
           if [[ -z ${SIMOPUS_COLLECTION_SOCKET:-} ]]; then
-            python3 .github/scripts/collection/perfctl/seed.py "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite"
+            python3 .github/scripts/collection/collection_daemon/helpers/seed.py "$SIMOPUS_COLLECTION_RESULT/perfdb.sqlite"
           fi
           # The command takes the runner's signals itself when the run is cancelled.
           exec python3 -m simopus collector --run "${job[@]}" --perfdb-dir "$SIMOPUS_COLLECTION_RESULT"

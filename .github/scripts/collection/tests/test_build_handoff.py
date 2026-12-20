@@ -6,9 +6,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from collection_daemon.revision import resolve
+from collection_shared.common import digest
 from conftest import OFFLINE, git
-from perfctl.common import digest
-from perfctl.revision import resolve
 
 
 def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
@@ -33,10 +33,10 @@ def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
 def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     import sys
 
+    from collection_daemon.delivery import pack_bundle
+    from collection_daemon.gateway import Client
+    from collection_shared.bundle import describe_bundle
     from conftest import executable, staged
-    from perfctl.build import describe_bundle
-    from perfctl.delivery import pack_bundle
-    from perfctl.site import Client
 
     cfg, site, rev, *_ = lab
     folder = Path(site["root"]) / "builds" / rev / "tiny"
@@ -52,7 +52,8 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     settings = tmp_path / "site.json"
     settings.write_text(json.dumps(mirror))
     executable(
-        tmp_path / "ssh", f"exec {sys.executable} {OFFLINE} perfctl serve {settings}"
+        tmp_path / "ssh",
+        f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
     c = Client({"ssh": "second"})
@@ -71,7 +72,7 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
 
 
 def test_builder_requires_a_captured_source(tmp_path):
-    from perfctl.build import prepare
+    from collection_daemon.build import prepare
 
     with pytest.raises(TypeError, match="captured"):
         prepare(tmp_path / "checkout", tmp_path / "out", config=tmp_path / "job")

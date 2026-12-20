@@ -16,10 +16,11 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
-from conftest import OFFLINE, container_site, fake_runtime, executable
-from perfctl import worker
-from perfctl.common import digest, publish, read
-from perfctl.site import Client, Site
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_daemon.gateway import Client
+from collection_shared.common import digest, publish, read
+from conftest import OFFLINE, container_site, executable, fake_runtime
 
 TINY = dict(input=dict(kind="profile", name="tiny"), simopus_revision="v1")
 OPEN = (
@@ -935,7 +936,7 @@ def gateway(site, tmp_path, monkeypatch):
     executable(
         tmp_path / "gateway" / "ssh",
         f"[ ! -e {down} ] || exit 255\n"
-        f"exec {sys.executable} {OFFLINE} perfctl serve {settings}",
+        f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
     )
     monkeypatch.setenv(
         "PATH", f"{tmp_path / 'gateway'}{os.pathsep}{os.environ['PATH']}"
@@ -1151,7 +1152,7 @@ def test_malformed_snapshot_ends_in_operator_attention(station, tmp_path, bad_ty
 def test_restart_recovers_job_by_name_and_cancels_that_job(
     station, tmp_path, monkeypatch
 ):
-    import perfctl.site as gateway
+    import collection_agent.site as gateway
 
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
@@ -1206,7 +1207,7 @@ def test_restart_recovers_job_by_name_and_cancels_that_job(
     )
     assert queue.calls("scancel") == ["300"]
     assert queue.calls("sbatch") == [
-        f"--parsable --no-requeue --export=NONE --chdir=/ --job-name=pc-{aid} --comment=perfctl-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
+        f"--parsable --no-requeue --export=NONE --chdir=/ --job-name=pc-{aid} --comment=collection-agent-{aid} --nodes=1 --ntasks=1 --gpus=1 /fake-worker {aid}"
     ]
     assert queue.calls("squeue") == [f"--noheader --name=pc-{aid} --format=%i|%k|%T"]
 

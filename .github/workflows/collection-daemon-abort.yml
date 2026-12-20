@@ -13,4 +13,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          simopus-collection-daemon abort
+          collection-daemon abort

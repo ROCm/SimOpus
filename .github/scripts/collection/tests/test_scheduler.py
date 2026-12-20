@@ -4,10 +4,10 @@ import os
 import shutil
 
 import pytest
-from conftest import container_site, fake_runtime, executable, staged
-from perfctl import worker
-from perfctl.common import publish, read
-from perfctl.site import Site
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_shared.common import publish, read
+from conftest import container_site, executable, fake_runtime, staged
 
 
 @pytest.fixture
@@ -45,16 +45,16 @@ def test_native_requeue_then_final_loss(slurm, terminal):
     gate, intent, bin = slurm
     aid = intent["attempt"]
     assert gate.observe(intent)["state"] == "UNKNOWN"
-    executable(bin / "sacct", f'echo "320|perfctl-{aid}|{terminal}"')
-    executable(bin / "squeue", f'echo "320|perfctl-{aid}|REQUEUED"')
+    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|{terminal}"')
+    executable(bin / "squeue", f'echo "320|collection-agent-{aid}|REQUEUED"')
     assert gate.observe(intent)["state"] == "QUEUED"
     folder = gate.folder(aid)
     assert not (folder / "failed.json").exists()
-    executable(bin / "squeue", f'echo "321|perfctl-{aid}|RUNNING"')
+    executable(bin / "squeue", f'echo "321|collection-agent-{aid}|RUNNING"')
     assert gate.observe(intent)["state"] == "UNKNOWN"
     executable(
         bin / "squeue",
-        f'echo "320|perfctl-{aid}|REQUEUED"\necho "321|perfctl-{aid}|RUNNING"',
+        f'echo "320|collection-agent-{aid}|REQUEUED"\necho "321|collection-agent-{aid}|RUNNING"',
     )
     assert gate.observe(intent)["state"] == "UNKNOWN"
     executable(bin / "squeue", "exit 2")
@@ -119,7 +119,7 @@ def test_scheduler_cannot_overtake_an_active_transfer(slurm, lab):
     site = Site(lab[1])
     aid = intent["attempt"]
     folder = site.folder(aid)
-    executable(bin / "sacct", f'echo "320|perfctl-{aid}|PREEMPTED"')
+    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|PREEMPTED"')
     with (folder / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert gate.observe(intent)["state"] in (
@@ -137,7 +137,7 @@ def test_confirmed_expired_allocation_copy_is_a_storage_failure(slurm, lab):
     folder = site.folder(aid)
     (folder / "started").mkdir()
     publish(folder / "transfer", {"result": {"status": "collection_complete"}})
-    executable(bin / "sacct", f'echo "320|perfctl-{aid}|COMPLETED"')
+    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|COMPLETED"')
     assert gate.observe(intent)["state"] == "STAGED"
     p = gate.recover(intent)
     assert p["state"] == "FAILED"

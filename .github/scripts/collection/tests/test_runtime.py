@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_shared.common import read
 from conftest import executable, staged
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
 
 IMAGE = "fixture@sha256:" + "a" * 64
 
@@ -181,8 +181,8 @@ def test_nonroot_container_env_aiter_dir_and_python_overlay(lab, tmp_path, monke
     Site(s).work(aid)
     cmd = seen["cmd"]
     assert seen["aiter"] is True
-    assert f"{overlay}:/perfctl/python:ro" in cmd
-    assert "USERNAME=perfctl" in cmd
+    assert f"{overlay}:/collection-agent/python:ro" in cmd
+    assert "USERNAME=collection-agent" in cmd
     assert not any(
         a.startswith(
             ("ROCR_VISIBLE_DEVICES=", "HIP_VISIBLE_DEVICES=", "CUDA_VISIBLE_DEVICES=")
@@ -195,10 +195,15 @@ def test_nonroot_container_env_aiter_dir_and_python_overlay(lab, tmp_path, monke
     assert "TRITON_CACHE_DIR=/tmp/pc/c/triton" in cmd
     assert "FLYDSL_RUNTIME_CACHE_DIR=/tmp/pc/c/flydsl" in cmd
     pypath = [a for a in cmd if a.startswith("PYTHONPATH=")]
-    assert pypath == ["PYTHONPATH=/perfctl/bundle/lib:/perfctl/python"]
-    assert "HOME=/perfctl/work" in cmd and "SIMOPUS_PERFDB_DIR=/perfctl/work" in cmd
-    assert cmd[cmd.index("--config") + 1] == "/perfctl/bundle/job.yaml"
-    assert cmd[cmd.index("--perfdb-dir") + 1] == "/perfctl/work"
+    assert pypath == [
+        "PYTHONPATH=/collection-agent/bundle/lib:/collection-agent/python"
+    ]
+    assert (
+        "HOME=/collection-agent/work" in cmd
+        and "SIMOPUS_PERFDB_DIR=/collection-agent/work" in cmd
+    )
+    assert cmd[cmd.index("--config") + 1] == "/collection-agent/bundle/job.yaml"
+    assert cmd[cmd.index("--perfdb-dir") + 1] == "/collection-agent/work"
     assert not any(str(tmp_path) in arg for arg in cmd[cmd.index("--entrypoint") :])
 
 
@@ -284,7 +289,9 @@ def test_overlay_rechecked_after_queue_admission(
     assert (site.folder(aid) / "claimed").is_dir()
     meta = dict(s, image=IMAGE)
     verify, _ = worker.command(tmp_path, tmp_path / "work", meta, ["bridge.py"])
-    assert f"{overlay}:/perfctl/python:ro" in verify and "--device" not in verify
+    assert (
+        f"{overlay}:/collection-agent/python:ro" in verify and "--device" not in verify
+    )
     if replacement == "parent-link":
         parent.symlink_to(parent.rename(tmp_path / "moved"), target_is_directory=True)
     else:

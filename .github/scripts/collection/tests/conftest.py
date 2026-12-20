@@ -8,12 +8,11 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-import pytest
 import offline
-from perfctl.build import describe_bundle, inspect_bundle, inventory
-from perfctl.common import digest, publish, require
-from perfctl.worker import execute
-
+import pytest
+from collection_agent.worker import execute
+from collection_shared.bundle import describe_bundle, inspect_bundle, inventory
+from collection_shared.common import digest, publish, require
 
 offline.enable()
 OFFLINE = Path(__file__).with_name("offline.py")
@@ -176,8 +175,8 @@ print(json.dumps(dict(status="collection_complete",invocation_id=1,runs=[dict(ru
 @pytest.fixture
 def station(lab, tmp_path):
     """A Daemon over the lab's manual site. Tests step its rounds by hand."""
-    from simopus_collection_daemon import config
-    from simopus_collection_daemon.daemon import Daemon
+    from collection_daemon import config
+    from collection_daemon.daemon import Daemon
 
     cfg, site, rev, head, _ = lab
     settings = dict(
@@ -212,7 +211,7 @@ def gateway(cfg, site, tmp_path, monkeypatch, ssh):
     if ssh:
         executable(
             tmp_path / "ssh",
-            f"exec {sys.executable} {OFFLINE} perfctl serve {settings}",
+            f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
         )
         cfg["sites"]["test"] = {"ssh": "gateway", "nodes": site["nodes"]}
 
@@ -287,7 +286,7 @@ index=args.index('--entrypoint')
 assert args[index+2]=={FIXTURE_IMAGE!r}
 payload=args[index+3:]
 for src,dest,mode in mounts:
-    if dest=='/perfctl/bundle':
+    if dest=='/collection-agent/bundle':
         os.environ['PYTHONPATH']=src+'/lib'
     payload=[arg.replace(dest,src) for arg in payload]
 os.execv(sys.executable,[sys.executable,*payload])
@@ -297,7 +296,7 @@ RUNTIME""",
 
 def prepare(source, output, **options):
     """Run wheel integration tests through the same source capture as admission."""
-    from perfctl import build, revision
+    from collection_daemon import build, revision
 
     with tempfile.TemporaryDirectory() as tmp:
         mirror = Path(tmp) / "git"

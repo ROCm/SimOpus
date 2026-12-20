@@ -4,10 +4,10 @@ import shutil
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_shared.common import digest, encode, read
 from conftest import staged
-from perfctl import worker
-from perfctl.common import digest, encode, read
-from perfctl.site import Site
 from test_models import same_metadata, with_models
 
 

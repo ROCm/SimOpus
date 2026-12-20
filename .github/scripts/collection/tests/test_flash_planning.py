@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from collection_agent.site import Site
+from collection_shared.bundle import inspect_bundle
+from collection_shared.common import read
 from conftest import prepare
-from perfctl.build import inspect_bundle
-from perfctl.common import read
-from perfctl.site import Site
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(
@@ -47,7 +47,7 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
         backend="slurm",
         images=[image],
         root=str(tmp_path / "site"),
-        worker="/opt/perfctl/worker",
+        worker="/opt/collection-agent/worker",
         gpu="mi355x",
         model_mounts={checkpoint: checkpoint},
         host_measurement=True,
@@ -87,7 +87,7 @@ def test_flash_tp2_tasks_use_the_snapshot_on_the_site(tmp_path):
         backend="slurm",
         images=[image],
         root=str(tmp_path / "site"),
-        worker="/opt/perfctl/worker",
+        worker="/opt/collection-agent/worker",
         gpu="mi355x",
         gpu_count=8,
         model_mounts={"/models/hub": "/node-local/cache"},
@@ -103,7 +103,7 @@ def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(
     tmp_path, checkpoint
 ):
     """The job names both Engine sizes in one grid, and the planner divides it."""
-    from perfctl.build import InputError
+    from collection_daemon.build import InputError
     from test_upstream import PARTS
     from test_upstream import flash_job as job_of_both_sizes
 
@@ -180,7 +180,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
     tmp_path, checkpoint
 ):
     """A division names the size of an Engine only where a job has two."""
-    from perfctl.build import InputError
+    from collection_daemon.build import InputError
 
     config = flash_job(tmp_path / "flash.json", checkpoint, [4])
     image = "fixture@sha256:" + "a" * 64
@@ -201,7 +201,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
 def test_job_whose_checkpoint_leaves_the_approved_directory_is_refused(tmp_path):
     """A refusal of the input, which no later build of the same request changes."""
     import yaml
-    from perfctl.build import InputError
+    from collection_daemon.build import InputError
 
     job = yaml.safe_load(FLASH.read_text())
     (entry,) = [e for e in job["collect"].values() if "checkpoint" in e]

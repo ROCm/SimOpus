@@ -14,8 +14,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from simopus_collection_daemon import client
-from simopus_collection_daemon.__main__ import main
+from collection_daemon import client
+from collection_daemon.__main__ import main
 from test_daemon_delivery import operating
 from test_daemon_faults import TINY
 
@@ -386,7 +386,7 @@ def test_interrupted_wait_leaves_the_request_with_the_daemon(
     ],
 )
 def test_job_file_gets_a_name_the_daemon_takes(path, kind, name):
-    from perfctl.common import name as identifier
+    from collection_shared.common import name as identifier
 
     assert client.input_name(Path(path), kind) == name
     assert identifier(name) and identifier(name.rpartition(".")[0])

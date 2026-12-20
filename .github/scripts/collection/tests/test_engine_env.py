@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_shared.common import read
 from conftest import staged
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
 
 IMAGE = "fixture@sha256:" + "a" * 64
 ENGINE = {
@@ -39,13 +39,13 @@ def test_only_measurement_containers_receive_site_settings(
     cmd, _ = worker.command(tmp_path, work, meta, ["-m", "simopus"])
     assert "--network=none" in cmd
     assert engine_flags(cmd) == sorted(f"{k}={v}" for k, v in policy.items())
-    path = "PYTHONPATH=/perfctl/bundle/lib"
+    path = "PYTHONPATH=/collection-agent/bundle/lib"
     if "AITER_JIT_DIR" in policy:
         path += ":/sgl-workspace/aiter/aiter/jit"
     assert [arg for arg in cmd if arg.startswith("PYTHONPATH=")] == [path]
     verify, _ = worker.command(tmp_path, work, meta, ["bridge.py"])
     assert not engine_flags(verify)
-    assert "PYTHONPATH=/perfctl/bundle/lib" in verify
+    assert "PYTHONPATH=/collection-agent/bundle/lib" in verify
     _, env = worker.command(
         tmp_path, work, dict(meta, image=None, backend="manual"), ["-m", "simopus"]
     )
@@ -60,7 +60,7 @@ def test_only_measurement_containers_receive_site_settings(
         False,
         "",
         "MAX_JOBS=1",
-        {"AITER_JIT_DIR": "/perfctl/work/.aiter/jit"},
+        {"AITER_JIT_DIR": "/collection-agent/work/.aiter/jit"},
         {"AITER_JIT_DIR": "/tmp/pc/c/aiter:/other"},
         {"SGLANG_SET_CPU_AFFINITY": "1"},
         {"SGLANG_SET_CPU_AFFINITY": 0},

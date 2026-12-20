@@ -1,0 +1,9 @@
+#!/usr/bin/env -S python3 -IB
+"""Run the gateway or worker at a collection site."""
+
+import runpy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+runpy.run_module("collection_agent", run_name="__main__", alter_sys=True)

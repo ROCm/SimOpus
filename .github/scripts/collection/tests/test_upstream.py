@@ -10,10 +10,10 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_shared.bundle import environment, inspect_bundle
+from collection_shared.common import digest, read
 from conftest import git, local, prepare
-from perfctl import worker
-from perfctl.build import environment, inspect_bundle
-from perfctl.common import digest, read
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(

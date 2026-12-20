@@ -9,9 +9,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from perfctl.common import digest, read
-from perfctl.worker import database
-from simopus_collection_daemon.client import input_name
+from collection_daemon.client import input_name
+from collection_shared.common import digest, read
+from collection_shared.perfdb import database
 
 pytest.importorskip("simopus.sdk")
 from merge_dashboard import dashboard_configs, merge_dashboard  # noqa: E402
@@ -58,7 +58,11 @@ def sample(seed, path, index):
 def dashboard(tmp_path, monkeypatch):
     seed = tmp_path / "seed/perfdb.sqlite"
     subprocess.run(
-        [sys.executable, Path(__file__).parents[1] / "perfctl/seed.py", seed],
+        [
+            sys.executable,
+            Path(__file__).parents[1] / "collection_daemon/helpers/seed.py",
+            seed,
+        ],
         check=True,
     )
     monkeypatch.setenv("SIMOPUS_PERFDB_DIR", str(seed.parent))

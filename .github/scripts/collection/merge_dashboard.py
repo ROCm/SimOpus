@@ -4,11 +4,11 @@ import sys
 from pathlib import Path
 
 import yaml
-from perfctl.common import digest, has_receipt, name, publish, read, require
-from perfctl.merge_release import merge
-from perfctl.worker import database
-from simopus_collection_daemon.client import input_name, origin
-from simopus_collection_daemon.state import matches
+from collection_daemon.client import input_name, origin
+from collection_daemon.helpers.merge_release import merge
+from collection_daemon.state import matches
+from collection_shared.common import digest, has_receipt, name, publish, read, require
+from collection_shared.perfdb import database
 
 
 def dashboard_configs():

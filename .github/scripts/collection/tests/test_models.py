@@ -9,11 +9,13 @@ import struct
 from pathlib import Path
 
 import pytest
+from collection_agent import checkpoints, worker
+from collection_agent.site import Site
+from collection_daemon import snapshot
+from collection_daemon.delivery import recipe_id
+from collection_shared import models
+from collection_shared.common import digest, encode, read
 from conftest import container_site, staged
-from perfctl import models, snapshot, worker
-from perfctl.common import digest, encode, read
-from perfctl.delivery import recipe_id
-from perfctl.site import Site
 
 
 def sha_of(value):
@@ -196,7 +198,7 @@ def test_snapshot_rejects_mixed_target_or_draft_but_accepts_replicas(lab, tmp_pa
 
 
 def test_checkpoint_digest_tracks_bytes_and_relative_names_only(lab, tmp_path):
-    from perfctl.models import identities
+    from collection_shared.models import identities
 
     meta = with_models(lab, tmp_path)
     copy = tmp_path / "elsewhere"
@@ -238,7 +240,7 @@ def cached_model(cache):
 
 
 def test_cache_snapshot_of_links_is_the_model_its_files_are(tmp_path):
-    from perfctl.models import identities
+    from collection_shared.models import identities
 
     snapshot = cached_model(tmp_path / "cache")
     copy = tmp_path / "copy"
@@ -256,7 +258,7 @@ def test_cache_snapshot_of_links_is_the_model_its_files_are(tmp_path):
 
 
 def test_model_folder_link_is_read_as_the_folder_it_names(tmp_path):
-    from perfctl.models import identities
+    from collection_shared.models import identities
 
     plain, linked, shared = (tmp_path / name for name in ("plain", "linked", "shared"))
     for root in (plain / "tokenizer", shared, linked):
@@ -476,7 +478,7 @@ def test_preverified_models_do_not_reread_weights_on_submission(
 
 
 def test_invalid_bundle_input_never_reads_a_path_outside_the_bundle(lab):
-    from perfctl.build import inspect_bundle
+    from collection_shared.bundle import inspect_bundle
 
     cfg, s, rev, *_ = lab
     root = Path(s["root"]) / "builds" / rev / "tiny"
@@ -488,8 +490,8 @@ def test_invalid_bundle_input_never_reads_a_path_outside_the_bundle(lab):
 
 
 def test_model_hashing_uses_the_regular_file_reader(tmp_path):
-    from perfctl.common import InvalidReceipt
-    from perfctl.models import content_digest
+    from collection_shared.common import InvalidReceipt
+    from collection_shared.models import content_digest
 
     path = tmp_path / "weights"
     path.write_bytes(b"data")
@@ -516,29 +518,31 @@ def test_site_only_prepares_trained_targets_in_an_approved_snapshot(
 
     def run(cmd, **options):
         calls.append((cmd, options))
-        return models.subprocess.CompletedProcess(cmd, 0)
+        return checkpoints.subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(models.subprocess, "run", run)
+    monkeypatch.setattr(checkpoints.subprocess, "run", run)
     monkeypatch.setenv("HF_TOKEN", "do-not-pass")
     monkeypatch.setenv("PYTHONPATH", "/bundle")
-    models.prepare_weights(meta, {}, policy)
-    models.prepare_weights(meta, {"checkpoints": {repo: False}}, policy)
-    models.prepare_weights(meta, spec, None)
-    models.prepare_weights(meta | {"models": {role: "f" * 64}}, spec, policy)
-    models.prepare_weights(meta | {"model_paths": {role: "/hub/custom"}}, spec, policy)
-    models.prepare_weights(meta, spec, policy | {"snapshots": {repo: "2" * 40}})
+    checkpoints.prepare_weights(meta, {}, policy)
+    checkpoints.prepare_weights(meta, {"checkpoints": {repo: False}}, policy)
+    checkpoints.prepare_weights(meta, spec, None)
+    checkpoints.prepare_weights(meta | {"models": {role: "f" * 64}}, spec, policy)
+    checkpoints.prepare_weights(
+        meta | {"model_paths": {role: "/hub/custom"}}, spec, policy
+    )
+    checkpoints.prepare_weights(meta, spec, policy | {"snapshots": {repo: "2" * 40}})
     assert not calls
-    models.prepare_weights(meta, spec, policy)
+    checkpoints.prepare_weights(meta, spec, policy)
     [(cmd, options)] = calls
     assert cmd[:3] == ["/trusted/python", "-IB", "-c"]
     assert cmd[-2:] == [repo, str(tmp_path / relative)]
     assert options["cwd"] == "/"
     assert not {"HF_TOKEN", "PYTHONPATH"} & options["env"].keys()
-    assert options["stderr"] == options["stdout"] == models.subprocess.DEVNULL
+    assert options["stderr"] == options["stdout"] == checkpoints.subprocess.DEVNULL
     assert "do-not-pass" not in str(calls)
     (tmp_path / "models--org--model").symlink_to(tmp_path.parent)
     with pytest.raises(ValueError, match="links outside"):
-        models.prepare_weights(meta, spec, policy)
+        checkpoints.prepare_weights(meta, spec, policy)
 
 
 @pytest.mark.parametrize(
@@ -584,7 +588,7 @@ def private_hub(tmp_path, monkeypatch):
         mode, repo, path = cmd[-3:]
         assert repo == model
         calls.append((mode, Path(path)))
-        assert options["stderr"] == options["stdout"] == models.subprocess.DEVNULL
+        assert options["stderr"] == options["stdout"] == checkpoints.subprocess.DEVNULL
         if mode == "probe":
             code = 0 if (Path(path) / "model.safetensors").exists() else 3
         else:
@@ -592,26 +596,28 @@ def private_hub(tmp_path, monkeypatch):
             Path(path).mkdir(parents=True, exist_ok=True)
             (Path(path) / "model.safetensors").write_bytes(b"fixture")
             code = 0
-        return models.subprocess.CompletedProcess(cmd, code)
+        return checkpoints.subprocess.CompletedProcess(cmd, code)
 
     access = os.access
     monkeypatch.setattr(
-        models.os, "access", lambda path, mode: path != primary and access(path, mode)
+        checkpoints.os,
+        "access",
+        lambda path, mode: path != primary and access(path, mode),
     )
-    monkeypatch.setattr(models.subprocess, "run", prepare)
+    monkeypatch.setattr(checkpoints.subprocess, "run", prepare)
     return meta, spec, policy, primary, private, relative, calls
 
 
 def test_read_only_cache_hit_and_tokenizer_need_no_private_directory(private_hub):
     meta, spec, policy, primary, private, relative, calls = private_hub
     assert (
-        models.prepare_weights(meta, {"checkpoints": {"org/model": False}}, policy)
+        checkpoints.prepare_weights(meta, {"checkpoints": {"org/model": False}}, policy)
         is None
     )
     assert not calls
     (primary / relative).mkdir(parents=True)
     (primary / relative / "model.safetensors").write_bytes(b"fixture")
-    assert models.prepare_weights(meta, spec, policy) is None
+    assert checkpoints.prepare_weights(meta, spec, policy) is None
     assert calls == [("probe", primary / relative)]
     assert not private.exists()
 
@@ -623,7 +629,7 @@ def test_private_repository_keeps_other_mounts_and_reports_hits(
     meta["model_paths"]["draft"] = "/hub/models--org--draft/snapshots/2"
     meta["models"] = {"draft": "a" * 64}
     meta["mounts"]["/other"] = "/opt/other"
-    mounts = models.prepare_weights(meta, spec, policy)
+    mounts = checkpoints.prepare_weights(meta, spec, policy)
     assert calls == [("probe", primary / relative), ("prepare", private / relative)]
     assert not list(primary.iterdir())
     assert private.stat().st_mode & 0o777 == 0o700
@@ -645,15 +651,15 @@ def test_private_repository_keeps_other_mounts_and_reports_hits(
         assert str(private / relative) in json.loads(cmd[-1])["org/model"]
         return b'{"org/model": {"weights":true,"files":true}}'
 
-    monkeypatch.setattr(models.subprocess, "check_output", observe)
+    monkeypatch.setattr(checkpoints.subprocess, "check_output", observe)
     site = dict(
         model_mounts=meta["mounts"],
         model_downloads=policy,
         root=str(tmp_path),
         nodes=["n"],
     )
-    models.report_cache(site, "n")
-    assert models.cache_hints(site, "n")["org/model"]["weights"]
+    checkpoints.report_cache(site, "n")
+    assert checkpoints.cache_hints(site, "n")["org/model"]["weights"]
 
 
 def test_private_cache_cannot_replace_a_verified_input(private_hub):
@@ -661,7 +667,7 @@ def test_private_cache_cannot_replace_a_verified_input(private_hub):
     meta["model_paths"]["draft"] = "/hub/models--org--model/snapshots/2"
     meta["models"] = {"draft": "a" * 64}
     with pytest.raises(ValueError, match="verified model"):
-        models.prepare_weights(meta, spec, policy)
+        checkpoints.prepare_weights(meta, spec, policy)
 
 
 @pytest.mark.parametrize("unsafe", ["public", "link", "repository"])
@@ -676,7 +682,7 @@ def test_private_cache_must_be_private_and_confined(private_hub, tmp_path, unsaf
         else:
             (private / relative.parts[0]).symlink_to(tmp_path)
     with pytest.raises(ValueError, match="unsafe private|links outside"):
-        models.prepare_weights(meta, spec, policy)
+        checkpoints.prepare_weights(meta, spec, policy)
     assert calls == [("probe", primary / relative)]
 
 
@@ -716,11 +722,11 @@ def test_preparation_errors_only_report_safe_categories(
     tmp_path, monkeypatch, code, detail
 ):
     def fail(cmd, **options):
-        return models.subprocess.CompletedProcess(cmd, code, stderr=b"secret")
+        return checkpoints.subprocess.CompletedProcess(cmd, code, stderr=b"secret")
 
-    monkeypatch.setattr(models.subprocess, "run", fail)
+    monkeypatch.setattr(checkpoints.subprocess, "run", fail)
     with pytest.raises(ValueError, match=detail) as error:
-        models.site_snapshot(
+        checkpoints.site_snapshot(
             {"python": "/site/python"}, "org/model", tmp_path, Path("snapshot")
         )
     assert "secret" not in str(error.value)
@@ -735,7 +741,7 @@ def test_cross_repository_hub_blobs_resolve_in_the_measurement(private_hub, tmp_
     repo = private / relative.parts[0]
     (repo / "blobs").mkdir(parents=True)
     (repo / "blobs/abcd").symlink_to("../../blobs/ab/abcd")
-    mounts = models.prepare_weights(meta, spec, policy)
+    mounts = checkpoints.prepare_weights(meta, spec, policy)
     (private / relative / "config.json").symlink_to("../../blobs/abcd")
     command, _ = worker.command(
         tmp_path, tmp_path / "work", dict(meta, mounts=mounts, image="fixture"), ["-m"]
@@ -757,7 +763,7 @@ def test_private_blob_store_cannot_point_outside_the_cache(private_hub):
     private.mkdir(mode=0o700)
     (private / "blobs").symlink_to(primary)
     with pytest.raises(ValueError, match="unsafe private"):
-        models.prepare_weights(meta, spec, policy)
+        checkpoints.prepare_weights(meta, spec, policy)
     assert calls == [("probe", primary / relative)]
 
 
@@ -769,7 +775,7 @@ def test_direct_abort_stops_the_checkpoint_client(tmp_path):
     pid = tmp_path / "pid"
     executable(python, f'echo $$ > "{pid}"\ntouch "{cancel}"\nexec sleep 10')
     with pytest.raises(ValueError, match="cancelled before measurement"):
-        models.site_snapshot(
+        checkpoints.site_snapshot(
             {"python": str(python)},
             "org/model",
             tmp_path,
@@ -794,8 +800,8 @@ def test_direct_abort_can_leave_a_shared_download_lock(
         cancel.touch()
         return False
 
-    monkeypatch.setattr(models, "site_snapshot", probe)
+    monkeypatch.setattr(checkpoints, "site_snapshot", probe)
     with (private / (relative.parts[0] + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with pytest.raises(ValueError, match="cancelled before measurement"):
-            models.prepare_weights(meta, spec, policy, cancel)
+            checkpoints.prepare_weights(meta, spec, policy, cancel)

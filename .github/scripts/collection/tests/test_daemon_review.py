@@ -11,10 +11,11 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from collection_agent.site import Site
+from collection_daemon import client, reconciler, store
+from collection_daemon.gateway import Client
+from collection_shared.models import fingerprint
 from conftest import container_site, fake_runtime
-from perfctl.models import fingerprint
-from perfctl.site import Client, Site
-from simopus_collection_daemon import client, reconciler, store
 from test_daemon_delivery import complete, serving
 from test_daemon_faults import (
     TINY,
@@ -310,7 +311,7 @@ def test_site_text_cannot_become_a_workflow_command_in_a_job_log():
 
 def test_wait_gives_up_on_a_daemon_that_never_answered(tmp_path, capsys):
     """A wrong socket must not look like a healthy wait for days."""
-    from simopus_collection_daemon.__main__ import main
+    from collection_daemon.__main__ import main
 
     nowhere = str(tmp_path / "no-daemon.sock")
     with pytest.raises(client.Unreachable):
@@ -326,7 +327,7 @@ def test_wait_gives_up_on_a_daemon_that_never_answered(tmp_path, capsys):
 
 
 def test_status_of_an_unknown_request_is_an_answer_not_an_outage(station, sock):
-    from simopus_collection_daemon.__main__ import main
+    from collection_daemon.__main__ import main
 
     start, *_ = station
     daemon = start(socket=sock)
@@ -362,7 +363,7 @@ def test_move_asked_while_a_slot_is_refused_still_takes_the_waiting_task(
     executable(
         worker,
         f"while [ ! -f {go} ]; do sleep 0.02; done\n"
-        f'exec {sys.executable} -m perfctl work {settings} "$1"',
+        f'exec {sys.executable} -m collection_agent work {settings} "$1"',
     )
     daemon = start(sites={"test": direct, "host": host})
     try:
@@ -416,7 +417,7 @@ def test_builder_cannot_change_request_conditions(station, monkeypatch, key):
     import io
     from contextlib import contextmanager
 
-    from simopus_collection_daemon import planner
+    from collection_daemon import planner
 
     start, site, *_ = station
     daemon = start(sites={"test": dict(site, features=["direct"])})

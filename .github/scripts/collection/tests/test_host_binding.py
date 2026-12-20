@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from collection_agent import batch, worker
+from collection_agent.site import Site
+from collection_shared.common import publish, read
 from conftest import executable, staged
-from perfctl import batch, worker
-from perfctl.common import publish, read
-from perfctl.site import Site
 
 IMAGE = "fixture@sha256:" + "a" * 64
 PLACEMENT = {"cpus": "2-3,5", "numa": 1}
@@ -240,7 +240,7 @@ def submit_host(lab, tmp_path, **placement):
     intent = staged(lab)
     aid = intent["attempt"]
     Site(settings).submit(intent)
-    executable(tmp_path / "sacct", f'echo "41|perfctl-{aid}|FAILED"')
+    executable(tmp_path / "sacct", f'echo "41|collection-agent-{aid}|FAILED"')
     return intent, Site(settings), aid
 
 

@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_shared.common import read
 from conftest import staged
-from perfctl import worker
-from perfctl.common import read
-from perfctl.site import Site
 
 IMAGE = "fixture@sha256:" + "a" * 64
 GUARD = ["-I", "-S", "-B", "-c", worker.CHECK_CGROUP]
@@ -61,7 +61,7 @@ def test_inheritance_is_opt_in(tmp_path, monkeypatch):
 def test_allocation_guards_both_steps_and_new_cpu_job(batch, monkeypatch, cpu_job):
     settings, intent = batch
     site = Site(dict(settings, group_add=["keep-groups"]))
-    monkeypatch.setattr("perfctl.site.submit_batch", lambda *_: "41")
+    monkeypatch.setattr("collection_agent.site.submit_batch", lambda *_: "41")
     monkeypatch.setattr(site, "scheduler", lambda *_: dict(state="QUEUED", job="41"))
     site.submit(intent)
     monkeypatch.setenv("SLURM_JOB_ID", "41")
@@ -111,7 +111,10 @@ def test_allocation_guards_both_steps_and_new_cpu_job(batch, monkeypatch, cpu_jo
         assert env is None and worker.CHECK_CGROUP not in recovery
         assert "--cgroups=disabled" not in recovery
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/host/bus"
-    for (cmd, env), first in ((collect, "-m"), (verify, "/perfctl/bundle/bridge.py")):
+    for (cmd, env), first in (
+        (collect, "-m"),
+        (verify, "/collection-agent/bundle/bridge.py"),
+    ):
         assert cmd[:3] == ["podman", "--cgroup-manager=cgroupfs", "run"]
         assert "--cgroups=disabled" in cmd
         assert env["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/dev/null"

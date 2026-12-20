@@ -6,10 +6,10 @@ import subprocess
 import sys
 
 import pytest
+from collection_daemon.config import Sites
+from collection_daemon.gateway import Client
+from collection_shared.common import encode
 from conftest import OFFLINE, executable, staged
-from perfctl.common import encode
-from perfctl.site import Client
-from simopus_collection_daemon.config import Sites
 
 
 @pytest.mark.parametrize(
@@ -36,11 +36,11 @@ def test_gateway_and_timeout_for_each_site_operation(
         {
             "sites": {
                 "default": endpoint,
-                "other": dict(endpoint, gateway="perfctl-site-flash-2"),
+                "other": dict(endpoint, gateway="collection-agent-site-flash-2"),
             },
         }
     )
-    payload = {"gateway": "perfctl-site-untrusted", "ssh": "other-host"}
+    payload = {"gateway": "collection-agent-site-untrusted", "ssh": "other-host"}
     header = encode([action, payload])
     upload = action == "submit-bundle"
     path = tmp_path / "data" if upload or action == "retrieve" else None
@@ -67,7 +67,7 @@ def test_gateway_and_timeout_for_each_site_operation(
             assert path.read_bytes() == b"database\0"
         else:
             assert result == {"ok": True}
-    assert calls == ["perfctl-site", "perfctl-site-flash-2"]
+    assert calls == ["collection-agent-site", "collection-agent-site-flash-2"]
 
 
 @pytest.mark.parametrize(
@@ -99,15 +99,15 @@ def test_shared_login_keeps_attempts_in_separate_roots(lab, tmp_path, monkeypatc
         'while test "$#" -gt 2; do shift; done\n'
         'test "$1" = shared\n'
         'case "$2" in\n'
-        "  perfctl-site) file=other ;;\n"
-        "  perfctl-site-primary) file=primary ;;\n"
+        "  collection-agent-site) file=other ;;\n"
+        "  collection-agent-site-primary) file=primary ;;\n"
         "  *) exit 97 ;;\n"
         "esac\n"
-        f'exec "{sys.executable}" {OFFLINE} perfctl serve "{tmp_path}/$file"',
+        f'exec "{sys.executable}" {OFFLINE} collection_agent serve "{tmp_path}/$file"',
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     cfg["sites"] = {
-        "primary": {"ssh": "shared", "gateway": "perfctl-site-primary"},
+        "primary": {"ssh": "shared", "gateway": "collection-agent-site-primary"},
         "other": {"ssh": "shared"},
     }
     controller = Sites(cfg)
@@ -119,7 +119,12 @@ def test_shared_login_keeps_attempts_in_separate_roots(lab, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(
-    "gateway", ["perfctl-site", "perfctl-site-0", "perfctl-site-" + "a" * 67]
+    "gateway",
+    [
+        "collection-agent-site",
+        "collection-agent-site-0",
+        "collection-agent-site-" + "a" * 58,
+    ],
 )
 def test_explicit_gateway(monkeypatch, gateway):
     def check(cmd, **kwargs):
@@ -139,23 +144,25 @@ def test_explicit_gateway(monkeypatch, gateway):
         [],
         {},
         "",
-        "perfctl-builder",
-        "/usr/bin/perfctl-site",
-        "perfctl-site --help",
-        "perfctl-site;other",
-        "perfctl-site\n",
-        "perfctl-site-",
-        "perfctl-site--flash",
-        "perfctl-site-flash-",
-        "perfctl-site-Flash",
-        "perfctl-site-a_b",
-        "perfctl-site-a.b",
-        "perfctl-site-９",
-        "perfctl-site-" + "a" * 68,
+        "collection-agent-builder",
+        "/usr/bin/collection-agent-site",
+        "collection-agent-site --help",
+        "collection-agent-site;other",
+        "collection-agent-site\n",
+        "collection-agent-site-",
+        "collection-agent-site--flash",
+        "collection-agent-site-flash-",
+        "collection-agent-site-Flash",
+        "collection-agent-site-a_b",
+        "collection-agent-site-a.b",
+        "collection-agent-site-９",
+        "collection-agent-site-" + "a" * 59,
     ],
 )
 def test_invalid_gateway_rejected_before_ssh_or_file_io(monkeypatch, tmp_path, gateway):
-    monkeypatch.setattr("perfctl.site.ssh", lambda *args: pytest.fail("SSH called"))
+    monkeypatch.setattr(
+        "collection_daemon.gateway.ssh", lambda *args: pytest.fail("SSH called")
+    )
     client = Client({"ssh": "shared", "gateway": gateway})
     dest = tmp_path / "data"
     with pytest.raises(ValueError, match="invalid site gateway"):
@@ -165,7 +172,7 @@ def test_invalid_gateway_rejected_before_ssh_or_file_io(monkeypatch, tmp_path, g
 
 @pytest.mark.parametrize("key", ["slurm_gateway", "spur_adapter", "no_requeue"])
 def test_removed_site_options_are_rejected_at_both_boundaries(lab, station, key):
-    from perfctl.site import Site
+    from collection_agent.site import Site
 
     start, site, *_ = station
     settings = dict(site, **{key: False})

@@ -5,10 +5,10 @@ import time
 from pathlib import Path
 
 import pytest
+from collection_agent.site import Site
+from collection_daemon import client, reconciler
+from collection_daemon.dashboard import read_snapshot
 from conftest import container_site, executable, fake_runtime
-from perfctl.site import Site
-from simopus_collection_daemon import client, reconciler
-from simopus_collection_daemon.dashboard import read_snapshot
 from test_daemon_delivery import cli, operating, serving
 from test_daemon_faults import (
     TINY,
@@ -462,7 +462,7 @@ def test_abort_withdraws_direct_worker_and_slot_waiter(station, tmp_path, monkey
     marker = tmp_path / "started"
     executable(
         worker,
-        f'exec "{release}/simopus-collection-daemon" site work "{settings}" "$1"',
+        f'exec "{release}/collection-agent" work "{settings}" "$1"',
     )
     executable(tmp_path / "podman", f'touch "{marker}"\nexec sleep 30')
     direct = dict(

@@ -6,11 +6,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from collection_agent import worker
+from collection_agent.site import Site
+from collection_daemon.gateway import Client
+from collection_shared.bundle import inventory
+from collection_shared.common import read
 from conftest import staged
-from perfctl import worker
-from perfctl.build import inventory
-from perfctl.common import read
-from perfctl.site import Client, Site
 
 
 def queued(lab):
@@ -83,9 +84,12 @@ def test_container_contract(tmp_path, monkeypatch):
         tmp_path, tmp_path / "scratch", meta, ["-m", "simopus"]
     )
     assert "--pull=missing" in command and "--network=none" in command
-    assert meta["image"] in command and "PYTHONPATH=/perfctl/bundle/lib" in command
-    assert f"{tmp_path}:/perfctl/bundle:ro" in command
-    assert f"{tmp_path}/scratch:/perfctl/work:rw" in command
+    assert (
+        meta["image"] in command
+        and "PYTHONPATH=/collection-agent/bundle/lib" in command
+    )
+    assert f"{tmp_path}:/collection-agent/bundle:ro" in command
+    assert f"{tmp_path}/scratch:/collection-agent/work:rw" in command
     assert not any("private" in arg for arg in command)
 
 
