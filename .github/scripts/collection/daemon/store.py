@@ -99,6 +99,10 @@ ALERT_AFTER = 3
 ALL_SITES = "*"
 
 
+def alerting(attempt):
+    return attempt["flags"].get("checks", 0) >= ALERT_AFTER
+
+
 def paused_since(paused, site):
     """An independent site pause survives a global resume."""
     return paused.get(ALL_SITES) or paused.get(site)

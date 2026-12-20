@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from simopus import sdk
+from simopus.cli.collector.jobs import workflow
 from simopus.cli.collector.jobs.config import JobError, parse_command
 from simopus.cli.collector.jobs.planning import Platform, complete_plan
 from simopus.cli.collector.jobs.workflow import plan_units
@@ -244,12 +245,10 @@ def test_unreachable_unfiltered_graph_is_refused_before_collection(registry):
     ],
 )
 def test_dashboard_routes_only_the_required_checkpoints(registry, job, weights):
-    from simopus.cli.collector.jobs.checkpoints import checkpoint_readers
-
     command, _ = parse_command(["--config", str(JOBS / f"{job}.yaml")])
     plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=JOBS)
     parts = plan_units(plan, registry, command)
-    readers = [v for part in parts for v in checkpoint_readers(*part).values()]
+    readers = [v for part in parts for v in workflow.checkpoint_readers(*part).values()]
     assert (any(readers) if readers else None) is weights
     assert bool(plan.launch["checkpoint"]) == (weights is not None)
 
@@ -279,8 +278,6 @@ def test_dashboard_routes_only_the_required_checkpoints(registry, job, weights):
 def test_execution_resolves_only_real_target_weights(
     registry, tmp_path, monkeypatch, collection, engine, needs_weights
 ):
-    from simopus.cli.collector.jobs import checkpoints
-
     checkpoint = tmp_path / "target"
     checkpoint.mkdir()
     job = {
@@ -312,18 +309,16 @@ def test_execution_resolves_only_real_target_weights(
         calls.append((model, directory))
         return checkpoint
 
-    monkeypatch.setattr(checkpoints, "ensure_weights", fetch)
-    assert checkpoints.resolve_checkpoints(plan, parts, dry_run=True) is plan
+    monkeypatch.setattr(workflow, "ensure_weights", fetch)
+    assert workflow.resolve_checkpoints(plan, parts, dry_run=True) is plan
     assert not calls
-    assert checkpoints.resolve_checkpoints(plan, parts, dry_run=False) is plan
+    assert workflow.resolve_checkpoints(plan, parts, dry_run=False) is plan
     assert calls == ([(MODEL, checkpoint)] if needs_weights else [])
 
 
 def test_checkpoint_omitted_records_the_download_in_the_plan(
     registry, tmp_path, monkeypatch
 ):
-    from simopus.cli.collector.jobs import checkpoints
-
     path = tmp_path / "job.yaml"
     path.write_text(f"""\
 schema_version: 3
@@ -342,11 +337,11 @@ collect:
         calls.append((model, directory))
         return tmp_path
 
-    monkeypatch.setattr(checkpoints, "ensure_weights", fetch)
+    monkeypatch.setattr(workflow, "ensure_weights", fetch)
     with pytest.raises(JobError, match="checkpoint"):
-        checkpoints.resolve_checkpoints(plan, parts, dry_run=True)
+        workflow.resolve_checkpoints(plan, parts, dry_run=True)
     assert not calls
-    resolved = checkpoints.resolve_checkpoints(plan, parts, dry_run=False)
+    resolved = workflow.resolve_checkpoints(plan, parts, dry_run=False)
     assert calls == [(MODEL, None)]
     assert not plan.launch["checkpoint"]
     assert resolved.to_dict()["launch"]["checkpoint"] == {MODEL: str(tmp_path)}

@@ -6,12 +6,39 @@ allocation, including the choice of devices.
 """
 
 import logging
+import uuid
 from collections import defaultdict
+from datetime import datetime, timezone
 
-from .state import new_intent
 from .store import ALL_SITES, Conflict
 
 log = logging.getLogger("daemon")
+
+
+def new_intent(request, task, site, node):
+    """Everything a site needs to claim, run and later prove one attempt."""
+    resolved = request["resolved"]
+    intent = dict(
+        id=request["id"], revision=resolved["revision"], bundle=resolved["bundle"]
+    )
+    if "profile" in resolved:
+        intent["profile"] = resolved["profile"]
+    if "package" in resolved:
+        intent.update({k: resolved[k] for k in ("package", "recipe", "image")})
+    intent.update(
+        site=site,
+        models=resolved.get("models", {}),
+        part=task["name"],
+        spec=task["spec"],
+        # The task outlives its attempts. Sites and merges see it as the execution.
+        execution=task["id"],
+        attempt=uuid.uuid4().hex,
+        node=node,
+        submitted=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
+    )
+    if resolved.get("resources"):
+        intent["resources"] = resolved["resources"]
+    return intent
 
 
 def fits(row, demand):

@@ -24,8 +24,10 @@ def install():
         raise RuntimeError("CPU fixture requires a private test attempt")
     timing = os.environ["SIMOPUS_COLLECTION_TEST_SAMPLE_MS"]
     framework = os.environ["SIMOPUS_COLLECTION_TEST_FRAMEWORK"]
+    devices = os.getenv("SIMOPUS_COLLECTION_TEST_DEVICES")
     node = NodeResources(
-        devices=(NodeDevice("AMD Instinct MI355X", 1 << 38, 1 << 38),),
+        devices=(NodeDevice("AMD Instinct MI355X", 1 << 38, 1 << 38),)
+        * int(devices or 1),
         framework_version=framework,
         hip_version="fixture",
     )
@@ -48,7 +50,11 @@ def install():
             self.collection = context.collection
 
         def execute(self, point, pass_):
-            region = {"gemm": "kernel", "server_prompt": "prompts"}[point.op]
+            if devices:
+                [region] = self.collection.regions
+                label = region.name
+            else:
+                label = {"gemm": "kernel", "server_prompt": "prompts"}[point.op]
             if timing == "partial" and point.inputs["m"] == 128:
                 return Records(facts=[Fact("unsupported", True, point.index)])
             duration = 1 if timing == "partial" else int(timing)
@@ -60,7 +66,7 @@ def install():
                         pass_.label,
                         i,
                         0,
-                        region,
+                        label,
                         "stub",
                         duration * 1_000_000,
                     )
@@ -69,6 +75,10 @@ def install():
             )
 
     SimpleTask.start = lambda self, context: Samples(context)
+    if devices:
+        from simopus.sdk.collector.tasks.torchrun import TorchrunTask
+
+        TorchrunTask.start = SimpleTask.start
 
 
 if __name__ == "sitecustomize":

@@ -12,7 +12,7 @@ import pytest
 
 import simopus
 from simopus.cli import main
-from simopus.cli.collector import daemon
+from simopus.cli.collector import commands
 from simopus.cli.collector.jobs import workflow
 
 SOCKET = "SIMOPUS_COLLECTION_SOCKET"
@@ -51,7 +51,7 @@ def local(monkeypatch):
 def test_collection_goes_to_the_daemon_with_its_options_and_commit(
     client, local, monkeypatch
 ):
-    monkeypatch.setattr(daemon, "__revision__", "a" * 40)
+    monkeypatch.setattr(commands, "__revision__", "a" * 40)
     monkeypatch.setenv("STATUS", "0")
     options = ["--config", "job.yaml", "--perfdb-dir", "out"]
     assert main(["collector", "--run", *options]) == 0
@@ -66,7 +66,7 @@ def test_collection_goes_to_the_daemon_with_its_options_and_commit(
 
 
 def test_running_code_names_its_own_commit(client, local):
-    assert daemon.hand_over(["--config", "job.yaml"]) == 0
+    assert main(["collector", "--run", "--config", "job.yaml"]) == 0
     called = client.read_text().splitlines()
     if simopus.__revision__ is None:
         assert called == ["collector-run", "--", "--config", "job.yaml"]

@@ -12,7 +12,7 @@ from daemon.dashboard import (
     read_snapshot,
     resolve_database,
 )
-from daemon.state import new_intent
+from daemon.dispatcher import new_intent
 from daemon.store import SchedulerStore, read_only
 
 

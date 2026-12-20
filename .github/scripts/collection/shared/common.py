@@ -1,4 +1,4 @@
-"""POSIX process cleanup, file identities and crash-safe publication."""
+"""POSIX process cleanup, bounded transfers and crash-safe file publication."""
 
 import errno
 import hashlib
@@ -11,8 +11,13 @@ import signal
 import stat
 import subprocess
 import tempfile
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
+
+MAX_HEADER = 1 << 20
+MAX_ARCHIVE = 2 << 30
+MAX_INPUT = 16 << 20
+MAX_DATABASE = 64 << 30
 
 
 def terminate_command(signum, _frame):
@@ -117,6 +122,53 @@ def stream_digest(stream):
 def digest(path):
     with open_regular(Path(path)) as f:
         return stream_digest(f)
+
+
+def matches(path, obj):
+    """Size first: a truncated copy is cheap to recognize."""
+    try:
+        return path.stat().st_size == obj["size"] and digest(path) == obj["digest"]
+    except OSError:
+        return False
+
+
+def durable(path):
+    with path.open("rb") as stream:
+        os.fsync(stream.fileno())
+
+
+@contextmanager
+def request_stream(prefix, files):
+    """Stage the encoded request and its binary payloads for a child process."""
+    with tempfile.TemporaryFile() as stream:
+        stream.write(prefix)
+        for path in files:
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, stream, 1 << 20)
+        stream.seek(0)
+        yield stream
+
+
+def header(stream):
+    line = stream.readline(MAX_HEADER)
+    require(line.endswith(b"\n"), "invalid transfer header")
+    return json.loads(line)
+
+
+def receive(stream, obj, path, *, last=True, limit=MAX_ARCHIVE):
+    """Take exactly the announced bytes. Only the last object must end the stream."""
+    length = obj["size"]
+    require(type(length) is int and 0 < length <= limit, "invalid archive size")
+    with path.open("xb") as dest:
+        while length:
+            block = stream.read(min(length, 1 << 20))
+            require(block, "truncated transfer")
+            dest.write(block)
+            length -= len(block)
+    require(
+        (not last or not stream.read(1)) and digest(path) == obj["digest"],
+        "corrupt transfer",
+    )
 
 
 def sync(directory):

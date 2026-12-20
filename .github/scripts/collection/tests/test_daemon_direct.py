@@ -14,8 +14,7 @@ from pathlib import Path
 import pytest
 from agent.site import Site
 from shared.common import digest
-from conftest import git
-from test_upstream import cpu_samples
+from conftest import cpu_samples, git
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(
@@ -139,8 +138,6 @@ def test_site_without_opt_in_refuses_before_any_claim(direct):
 
 def test_job_of_several_gpu_counts_runs_as_tasks_and_merges(direct, monkeypatch):
     """One task for each GPU count, each its own site job, merged into one PerfDB."""
-    from test_split_planning import cpu_launches
-
     daemon, site = direct
     job = Path(__file__).with_name("operators.yaml")
     daemon.handler.submit(submitted("config", job) | {"request": "ops"})
@@ -156,7 +153,7 @@ def test_job_of_several_gpu_counts_runs_as_tasks_and_merges(direct, monkeypatch)
     # Every task was submitted on its own. Nothing waits for another task.
     assert all(task["status"] == "QUEUED" for task in tasks.values())
     assert len({task["attempt"] for task in tasks.values()}) == 2
-    cpu_launches(monkeypatch)
+    cpu_samples(monkeypatch)
     for task in tasks.values():
         assert Site(site).work(task["attempt"])["state"] == "SEALED"
     daemon.round()
@@ -358,7 +355,7 @@ def test_profile_build_survives_source_loss_and_refuses_changed_inputs(
     import shutil
 
     from daemon.daemon import Daemon
-    from daemon.delivery import recipe_id
+    from daemon.build import recipe_id
     from shared.common import read
 
     daemon, site = direct

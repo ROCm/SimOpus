@@ -15,7 +15,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from shared.bundle import IMAGE
-from shared.common import encode, require
+from shared.common import (
+    MAX_ARCHIVE,
+    MAX_DATABASE,
+    MAX_HEADER,
+    encode,
+    header,
+    request_stream,
+    require,
+)
 from shared.containers import (
     bounded_run,
     managed,
@@ -23,7 +31,6 @@ from shared.containers import (
     run_options,
 )
 from shared.models import check_mounts
-from shared.transfer import MAX_ARCHIVE, MAX_DATABASE, MAX_HEADER, header
 
 TIMEOUT = 1800
 CLEANUP_SECONDS = 60
@@ -111,15 +118,9 @@ def exchange(isolation, entry, message, files):
     """Yield the reply header and the stream positioned at the bytes after it."""
     cmd, env = command(isolation, entry)
     with (
-        tempfile.TemporaryFile() as stdin,
+        request_stream(encode(message), files) as stdin,
         tempfile.TemporaryFile() as reply,
     ):
-        stdin.write(encode(message))
-        for path in files:
-            with path.open("rb") as source:
-                while block := source.read(1 << 20):
-                    stdin.write(block)
-        stdin.seek(0)
         tail = ""
         try:
             code, diagnostic = bounded_run(

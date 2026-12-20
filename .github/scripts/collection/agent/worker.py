@@ -16,6 +16,8 @@ from pathlib import Path
 
 from shared.bundle import IMAGE, environment, inspect_bundle
 from shared.common import (
+    MAX_DATABASE,
+    MAX_INPUT,
     InvalidReceipt,
     digest,
     has_receipt,
@@ -42,7 +44,6 @@ from shared.models import (
 )
 from shared.perfdb import DatabaseTimeout, database, sql_deadline
 from shared.settings import RUNTIMES
-from shared.transfer import MAX_DATABASE, MAX_INPUT
 
 from .batch import cpu_set, host_cpu_count, rocm_device_count
 from .checkpoints import prepare_weights, report_cache

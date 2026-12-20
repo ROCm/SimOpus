@@ -1,33 +1,98 @@
 """Reconciler: compare each unfinished attempt with the site's receipts and move it on.
 
-A site that has claimed an
-attempt is never asked to run it again. An unclear answer keeps the attempt
-and its retry budget. Only a confirmed, retryable compute failure spends a
-retry. A sealed result is accepted only after its bytes arrived and match.
+A site that has claimed an attempt is never asked to run it again.
+An unclear answer keeps the attempt and its retry budget. Only a confirmed,
+retryable compute failure spends a retry. A sealed result is accepted only
+after its bytes arrive and match.
 """
 
 import logging
+import re
 import subprocess
 import time
 from datetime import datetime, timezone
 
-from shared.common import name, require, sync
+from shared.common import durable, matches, name, require, sync
 
-from .state import (
-    STATES,
-    clear_alert,
-    durable,
-    investigate,
-    matches,
-    sealed_object,
-)
-from .store import Conflict, now, paused_since, placement_excluded
+from .store import ALERT_AFTER, Conflict, now, paused_since, placement_excluded
 
 log = logging.getLogger("daemon")
 SITE_ERRORS = (OSError, subprocess.SubprocessError)
 # How long a submission that got no answer may still reach its claim. A site
 # call is cut off after minutes. This bound is deliberately far above that.
 QUIET = 3600
+
+# What a site may answer for an attempt it has been asked about.
+STATES = (
+    "QUEUED",
+    "RUNNING",
+    "UNKNOWN",
+    "FAILED",
+    "STAGED",
+    "SEALED",
+    "WAITING_FOR_SLOT",
+)
+
+
+def investigate(attempt, reason):
+    """Alert without discarding stronger evidence or authorizing a new attempt."""
+    if attempt["status"] not in ("STAGED", "SEALED"):
+        attempt["status"] = "UNKNOWN"
+    attempt["error"] = reason[:240]
+    flags = attempt["flags"]
+    flags["checks"] = min(ALERT_AFTER, flags.get("checks", 0) + 1)
+    return attempt
+
+
+def clear_alert(attempt):
+    attempt["flags"].pop("checks", None)
+    attempt["error"] = None
+
+
+def sealed_object(request, task, attempt, marker):
+    """Check that a seal answers this task's attempt before any byte is trusted."""
+    resolved = request["resolved"]
+    intent = attempt["intent"]
+    require(
+        intent["id"] == request["id"]
+        and intent["part"] == task["name"]
+        and intent["execution"] == task["id"]
+        and intent["spec"] == task["spec"]
+        and all(intent[k] == resolved[k] for k in ("revision", "bundle"))
+        and all(
+            marker[k] == intent[k] for k in ("attempt", "part", "bundle", "revision")
+        ),
+        "foreign result",
+    )
+    obj = {k: marker[k] for k in ("digest", "size", "runs", "attempt")}
+    require(
+        isinstance(obj["digest"], str)
+        and re.fullmatch("[a-f0-9]{64}", obj["digest"])
+        and type(obj["size"]) is int
+        and obj["size"] > 0,
+        "invalid object",
+    )
+    runs = obj["runs"]
+    require(
+        isinstance(runs, list)
+        and runs
+        and all(type(run) is int for run in runs)
+        and len(set(runs)) == len(runs),
+        "invalid sealed runs",
+    )
+    if "facts" in marker:
+        facts = obj["facts"] = marker["facts"]
+        require(
+            all(facts[k] == resolved[k] for k in ("gpu", "framework", "image")),
+            "foreign execution evidence",
+        )
+    require(
+        obj.get("facts", {}).get("models", {})
+        == intent.get("models", {})
+        == resolved.get("models", {}),
+        "foreign model evidence",
+    )
+    return obj
 
 
 def unreachable(error, client):

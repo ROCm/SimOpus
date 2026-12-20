@@ -1,8 +1,11 @@
-"""Read a collection bundle and describe it without exposing its host paths."""
+"""Pack, transfer and inspect collection bundles without exposing host paths."""
 
 import os
+import shutil
+import tarfile
+from pathlib import PurePosixPath
 
-from .common import digest, name, read, require
+from .common import digest, name, read, receive, require
 from .models import snapshot_revisions
 
 
@@ -58,3 +61,50 @@ def environment(root, home):
         SIMOPUS_PERFDB_DIR=str(root),
         HF_HUB_OFFLINE="1",
     )
+
+
+def pack_bundle(folder, dest):
+    with tarfile.open(dest, "x") as archive:
+        for path in sorted(folder.rglob("*")):
+            require(not path.is_symlink(), "unexpected bundle link")
+            if path.is_dir():
+                continue
+            info = tarfile.TarInfo(path.relative_to(folder).as_posix())
+            info.size = path.stat().st_size
+            with path.open("rb") as src:
+                archive.addfile(info, src)
+
+
+def extract(archive, candidate, limit):
+    """Materialize plain files only. No link, device or path can leave the folder."""
+    candidate.mkdir()
+    with tarfile.open(archive, "r:") as files:
+        total = 0
+        for member in files:
+            path = PurePosixPath(member.name)
+            total += member.size
+            require(
+                member.isfile()
+                and not path.is_absolute()
+                and ".." not in path.parts
+                and 0 <= member.size
+                and total <= limit,
+                "invalid bundle member",
+            )
+            dest = candidate.joinpath(*path.parts)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("xb") as out, files.extractfile(member) as src:
+                shutil.copyfileobj(src, out)
+                out.flush()
+                os.fsync(out.fileno())
+
+
+def receive_bundle(stream, folder, spec, *, last):
+    """Check the archive and its file inventory before trusting the bundle ID."""
+    archive = folder / "bundle.tar"
+    receive(stream, spec["package"], archive, last=last)
+    candidate = folder / "bundle"
+    extract(archive, candidate, spec["package"]["size"])
+    description = describe_bundle(candidate)
+    require(description["bundle"] == spec["bundle"], "wrong bundle contents")
+    return candidate, description

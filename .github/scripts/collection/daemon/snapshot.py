@@ -1,16 +1,25 @@
 """Separate trusted retrieval from an offline, credential-free physical merge."""
 
 import json
-import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
 
-from shared.bundle import environment, inspect_bundle
-from shared.common import digest, require, sync
+from shared.bundle import environment, inspect_bundle, receive_bundle
+from shared.common import (
+    MAX_DATABASE,
+    digest,
+    durable,
+    encode,
+    header,
+    receive,
+    require,
+    sync,
+)
 from shared.models import fingerprint, model_key
 from shared.perfdb import database
 
@@ -113,8 +122,7 @@ def merge(bundle, staged, output, inputs):
                 ),
                 "unexpected merged content",
             )
-        with path.open("rb") as f:
-            os.fsync(f.fileno())
+        durable(path)
         manifest = dict(
             inputs=inputs,
             merger=digest(script),
@@ -125,3 +133,41 @@ def merge(bundle, staged, output, inputs):
         result.rename(output)
         sync(output.parent)
     return manifest
+
+
+def merger(settings, source, out):
+    """One invocation on an isolated host. Verified bytes in, one merged file out."""
+    spec = header(source)
+    inputs = spec["inputs"]
+    require(isinstance(inputs, list) and inputs, "nothing to merge")
+    root = Path(settings["root"])
+    root.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        folder = Path(tmp)
+        # The merger and its empty seed come from the bundle that measured.
+        bundle, _ = receive_bundle(source, folder, spec, last=False)
+        staged = folder / "staged"
+        staged.mkdir()
+        for item in inputs:
+            require(
+                isinstance(item, dict)
+                and isinstance(item.get("digest"), str)
+                and re.fullmatch("[0-9a-f]{64}", item["digest"]),
+                "invalid merge input",
+            )
+        for index, item in enumerate(inputs):
+            receive(
+                source,
+                item,
+                staged / (item["digest"] + ".sqlite"),
+                last=index + 1 == len(inputs),
+                limit=MAX_DATABASE,
+            )
+        try:
+            manifest = merge(bundle, staged, folder / "snapshot", inputs)
+        except (ValueError, KeyError, subprocess.CalledProcessError) as error:
+            out.write(encode({"error": f"{type(error).__name__}: {error}"[:2000]}))
+            return
+        out.write(encode({"manifest": manifest}))
+        with (folder / "snapshot/perfdb.sqlite").open("rb") as data:
+            shutil.copyfileobj(data, out)

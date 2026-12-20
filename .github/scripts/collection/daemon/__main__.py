@@ -237,13 +237,13 @@ def run(args):
         signal.signal(signal.SIGTERM, terminate_command)
         return sandbox(read(args["settings"]), args["role"])
     if command in ("builder", "merger", "recipe"):
-        from . import delivery
+        from . import build, snapshot
 
         settings = read(args["settings"])
         if command == "recipe":
-            show({"recipe": delivery.recipe_id(settings, args["profile"])})
+            show({"recipe": build.recipe_id(settings, args["profile"])})
             return 0
-        tool = delivery.builder if command == "builder" else delivery.merger
+        tool = build.builder if command == "builder" else snapshot.merger
         return tool(settings, sys.stdin.buffer, sys.stdout.buffer)
     if command == "backup":
         return backup(args["config"], args["output"])

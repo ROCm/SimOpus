@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from daemon.revision import resolve
+from daemon.build import resolve_source
 from shared.common import digest
 from conftest import OFFLINE, git
 
@@ -14,10 +14,10 @@ from conftest import OFFLINE, git
 def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
     cfg, site, rev, head, other = lab
     src = Path(cfg["source"])
-    assert resolve(src, "v1")["revision"] == rev
-    assert resolve(src, rev)["ref"] == "refs/heads/main"
-    assert resolve(src, head, "dev")["tip"] != head
-    assert resolve(src, "dev")["revision"] == git(src, "rev-parse", "dev")
+    assert resolve_source(src, "v1")["revision"] == rev
+    assert resolve_source(src, rev)["ref"] == "refs/heads/main"
+    assert resolve_source(src, head, "dev")["tip"] != head
+    assert resolve_source(src, "dev")["revision"] == git(src, "rev-parse", "dev")
     git(src, "tag", "dev")
     for revision, ref in [
         (other, "refs/heads/dev"),
@@ -27,15 +27,14 @@ def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
         ("v1", "main"),
     ]:
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
-            resolve(src, revision, ref)
+            resolve_source(src, revision, ref)
 
 
 def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     import sys
 
-    from daemon.delivery import pack_bundle
     from daemon.gateway import Client
-    from shared.bundle import describe_bundle
+    from shared.bundle import describe_bundle, pack_bundle
     from conftest import executable, staged
 
     cfg, site, rev, *_ = lab
@@ -102,5 +101,5 @@ def test_revision_capture_does_not_inherit_service_credentials(
     for key in ("GIT_CONFIG_COUNT", "GIT_ASKPASS", "SSH_AUTH_SOCK", "GH_TOKEN"):
         monkeypatch.setenv(key, "not-for-git")
     monkeypatch.setattr(subprocess, "run", checked)
-    assert resolve(src, "v1", capture=capture)["revision"] == lab[2]
+    assert resolve_source(src, "v1", capture=capture)["revision"] == lab[2]
     assert {"ls-remote", "fetch", "pack-objects"} <= set(operations)

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -10,9 +11,10 @@ from pathlib import Path
 
 import offline
 import pytest
+from agent import worker
 from agent.worker import execute
 from shared.bundle import describe_bundle, inspect_bundle, inventory
-from shared.common import digest, publish, require
+from shared.common import digest, publish, read, require
 
 offline.enable()
 OFFLINE = Path(__file__).with_name("offline.py")
@@ -301,16 +303,45 @@ RUNTIME""",
     )
 
 
+def cpu_samples(monkeypatch, *timings):
+    """Stub samples in the pinned CLI subprocess without changing the bundle.
+
+    Explicit timings exercise individual launches. Split jobs use one millisecond
+    per sample and expose the number of devices requested by each part.
+    """
+    original = worker.collect
+    values = iter(timings)
+
+    def fixture(cmd, env, work, dest, direct):
+        # The command is validated before scratch exists. Install the fixture
+        # only when the worker is ready to launch the actual Collector CLI.
+        bundle = Path(env["PYTHONPATH"]).parent
+        shutil.copyfile(
+            Path(__file__).with_name("cpu_fixture.py"), work / "sitecustomize.py"
+        )
+        env["PYTHONPATH"] += os.pathsep + str(work)
+        if not timings:
+            gpus = read(dest / "intent.json")["spec"]["gpus"]
+            env["SIMOPUS_COLLECTION_TEST_DEVICES"] = str(max(1, gpus))
+        env["SIMOPUS_COLLECTION_TEST_SAMPLE_MS"] = str(next(values)) if timings else "1"
+        env["SIMOPUS_COLLECTION_TEST_FRAMEWORK"] = read(bundle / "bundle.json")[
+            "framework"
+        ]
+        return original(cmd, env, work, dest, direct)
+
+    monkeypatch.setattr(worker, "collect", fixture)
+
+
 def prepare(source, output, **options):
     """Run wheel integration tests through the same source capture as admission."""
-    from daemon import build, revision
+    from daemon import build
 
     with tempfile.TemporaryDirectory() as tmp:
         mirror = Path(tmp) / "git"
         git(tmp, "init", "-q", "--bare", mirror)
         git(mirror, "fetch", "-q", source, "HEAD:refs/heads/main")
         pack = Path(tmp) / "source.pack"
-        record = revision.resolve(mirror, "main", capture=pack)
+        record = build.resolve_source(mirror, "main", capture=pack)
         return build.prepare(
             pack, output, captured=dict(record, recipe="a" * 64), **options
         )

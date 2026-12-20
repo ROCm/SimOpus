@@ -10,10 +10,9 @@ import pytest
 from agent import worker
 from agent.site import Site
 from daemon.config import Paths
-from daemon.delivery import pack_bundle
 from daemon.gateway import Client
 from daemon.reconciler import Reconciler
-from shared.bundle import describe_bundle
+from shared.bundle import describe_bundle, pack_bundle
 from shared.common import digest, read
 from shared.models import identities
 from conftest import executable, fake_bundle, gateway, staged

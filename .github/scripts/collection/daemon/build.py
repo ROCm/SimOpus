@@ -1,6 +1,7 @@
-"""Offline preparation. This command belongs on a credential-free build host."""
+"""Pin the source at admission and prepare its bundle on an isolated build host."""
 
 import csv
+import fcntl
 import json
 import os
 import re
@@ -9,16 +10,124 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from shared.bundle import IMAGE, environment, inventory
-from shared.common import digest, name, publish, read, require, sha, sync
-from shared.models import approved, held, identities, inputs
+from shared.bundle import (
+    IMAGE,
+    describe_bundle,
+    environment,
+    inspect_bundle,
+    inventory,
+    pack_bundle,
+)
+from shared.common import (
+    MAX_INPUT,
+    digest,
+    encode,
+    header,
+    name,
+    publish,
+    read,
+    receive,
+    require,
+    sha,
+    sync,
+)
+from shared.models import approved, fingerprint, held, identities, inputs
 
 HELPERS = Path(__file__).parent / "helpers"
+# A directly submitted job keeps its own file name, which names its single part.
+INPUT_SUFFIXES = {"config": (".yaml", ".yml", ".json"), "plan": (".json",)}
 
 
 class InputError(ValueError):
     """The planner read the input and refused it. Building again cannot help."""
+
+
+def resolve_source(source, revision, ref="", *, capture=None):
+    """Pin an authorized Git ref at admission and optionally capture its tree."""
+    commit = bool(re.fullmatch("[0-9a-f]{40}", revision))
+    require(commit or not ref, "simopus_ref qualifies a full SHA only")
+    wanted = (ref or "main") if commit else revision
+    require(
+        re.fullmatch(r"(?:refs/(?:heads|tags)/)?[A-Za-z0-9][A-Za-z0-9._/-]*", wanted)
+        and ".." not in wanted
+        and "//" not in wanted,
+        "invalid ref",
+    )
+    candidates = (
+        [wanted]
+        if wanted.startswith("refs/")
+        else ["refs/heads/" + wanted, "refs/tags/" + wanted]
+    )
+    require(
+        all(c.startswith(("refs/heads/", "refs/tags/")) for c in candidates),
+        "invalid namespace",
+    )
+    location = os.fspath(source)
+    if re.match(r"^(?:[^/@:]+@)?[^/:]+:(?!//)", location):
+        protocol = "ssh"
+    else:
+        protocol = urlsplit(location).scheme or "file"
+    require(protocol in ("https", "ssh", "file"), "unsupported source protocol")
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(
+            PATH=os.environ["PATH"],
+            HOME="/nonexistent",
+            TMPDIR=tmp,
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_ALLOW_PROTOCOL=protocol,
+            GIT_TERMINAL_PROMPT="0",
+        )
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", tmp, *args], text=True, timeout=120, env=env
+            ).strip()
+
+        git("init", "-q")
+        for c in candidates:
+            git("check-ref-format", c)
+        matches = [
+            line.split("\t")
+            for line in git("ls-remote", "--refs", source, *candidates).splitlines()
+            if line.split("\t")[-1] in candidates
+        ]
+        require(len(matches) == 1, "missing or ambiguous SimOpus ref")
+        oid, qualified = matches[0]
+        git(
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--update-shallow",
+            *(["--depth=1"] if not commit or revision == oid else []),
+            source,
+            qualified,
+        )
+        require(git("rev-parse", "FETCH_HEAD") == oid, "ref moved during resolution")
+        tip = sha(git("rev-parse", "FETCH_HEAD^{commit}"))
+        if commit:
+            require(git("cat-file", "-t", revision) == "commit", "expected commit")
+            git("merge-base", "--is-ancestor", revision, tip)
+        result = {"ref": qualified, "tip": tip, "revision": revision if commit else tip}
+        if capture:
+            # Retain the selected tree and blobs only. No history, author records,
+            # remote URLs, working tree, hooks or credentials enter the archive.
+            tree = sha(git("rev-parse", result["revision"] + "^{tree}"))
+            with capture.open("wb") as output:
+                subprocess.run(
+                    ["git", "-C", tmp, "pack-objects", "-q", "--stdout", "--revs"],
+                    input=(tree + "\n").encode(),
+                    stdout=output,
+                    env=env,
+                    check=True,
+                    timeout=120,
+                )
+            result["source_pack"] = dict(
+                tree=tree, digest=digest(capture), size=capture.stat().st_size
+            )
+        return result
 
 
 def unpack_source(source, record, src, env):
@@ -315,3 +424,144 @@ def prepare(
         # Why a job or plan with several launches stayed one part.
         result["split"] = note
     return result
+
+
+def recipe_id(settings, profile):
+    options = dict(settings["profiles"][name(profile)])
+    for key in ("config", "plan"):
+        if key in options:
+            path = Path(options[key])
+            options[key] = [path.name, digest(path)]
+    # The models a config or an external plan names are declared here.
+    paths = options.pop("extra_models", {})
+    cache = Path(settings["root"]) / "verified-models"
+    # A model that only the sites hold has no identity here either.
+    identity = identities(held(paths), cache=cache)
+    return fingerprint({"options": options, "models": identity})
+
+
+def direct_recipe(spec):
+    """Identify a directly submitted input together with what it is measured on."""
+    source, options = spec["input"], spec["options"]
+    require(
+        isinstance(source, dict)
+        and source.keys() == {"kind", "name", "digest", "size"}
+        and source["kind"] in INPUT_SUFFIXES
+        and name(source["name"]).endswith(INPUT_SUFFIXES[source["kind"]])
+        and isinstance(options, dict)
+        and {"gpu", "framework"} <= options.keys() <= {"gpu", "framework", "image"}
+        and all(isinstance(value, str) and value for value in options.values()),
+        "invalid direct build request",
+    )
+    return fingerprint(
+        {
+            "input": {k: source[k] for k in ("kind", "name", "digest")},
+            "options": options,
+        }
+    )
+
+
+def builder(settings, source, out):
+    """One invocation on an isolated host. No controller checkout or site credentials."""
+    spec = header(source)
+    # A profile names inputs kept on this host. A direct input arrives with the request.
+    direct = "input" in spec
+    sha(spec["revision"])
+    root = Path(settings["root"])
+    root.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        packed = Path(tmp) / "input.pack"
+        receive(source, spec["source_pack"], packed, last=not direct)
+        if direct:
+            policy = settings.get("inputs")
+            require(isinstance(policy, dict), "direct inputs are not enabled here")
+            require(direct_recipe(spec) == spec["recipe"], "changed build request")
+            (Path(tmp) / "input").mkdir()
+            job = Path(tmp) / "input" / spec["input"]["name"]
+            receive(source, spec["input"], job, limit=MAX_INPUT)
+            identity = {k: spec[k] for k in ("revision", "recipe")}
+        else:
+            profile = name(spec["profile"])
+            identity = {k: spec[k] for k in ("profile", "revision", "recipe")}
+        key = fingerprint(identity | {"tree": spec["source_pack"]["tree"]})
+        bundle = root / key
+        with (root / (key + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if direct and bundle.exists():
+                # The key of a direct build does not name its models. A cached
+                # bundle is served only while the same replica is still allowed.
+                cached = inspect_bundle(bundle)
+                paths = cached["model_paths"]
+                if not approved(paths.values(), policy.get("models", [])):
+                    out.write(encode({"error": "undeclared model files"}))
+                    return
+                if (
+                    identities(held(paths), cache=root / "verified-models")
+                    != cached["models"]
+                ):
+                    # Take it out in one step. A crash while deleting in place
+                    # would leave half a bundle that no later build can read.
+                    bundle.rename(Path(tmp) / "stale")
+                    sync(root)
+            if not bundle.exists():
+                candidate = Path(tmp) / "candidate"
+                if direct:
+                    allowed = set(policy.get("models", []))
+                    options = dict(spec["options"], split=True)
+                    options[spec["input"]["kind"]] = job
+                else:
+                    require(
+                        recipe_id(settings, profile) == spec["recipe"],
+                        "changed approved build inputs",
+                    )
+                    options = dict(settings["profiles"][profile])
+                    allowed = set(options.pop("extra_models", {}).values())
+                    for k in ("config", "plan"):
+                        if k in options:
+                            options[k] = Path(options[k])
+                try:
+                    prepare(
+                        packed,
+                        candidate,
+                        captured=spec,
+                        allowed_models=allowed,
+                        model_cache=root / "verified-models",
+                        **options,
+                    )
+                except InputError as error:
+                    if not direct:
+                        raise
+                    # Resending an invalid job cannot fix it. A failed profile
+                    # build may succeed after its administrator repairs the inputs.
+                    out.write(encode({"error": str(error)[:2000]}))
+                    return
+                meta = inspect_bundle(candidate)
+                require(
+                    approved(meta["model_paths"].values(), allowed),
+                    "undeclared model files",
+                )
+                require(
+                    direct or recipe_id(settings, profile) == spec["recipe"],
+                    "build inputs changed",
+                )
+                candidate.rename(bundle)
+                sync(root)
+            descriptor = describe_bundle(bundle)
+            require(
+                descriptor["revision"] == spec["revision"]
+                and descriptor["recipe"] == spec["recipe"]
+                and descriptor["tree"] == spec["source_pack"]["tree"],
+                "wrong build cache",
+            )
+            package = Path(tmp) / "package.tar"
+            pack_bundle(bundle, package)
+        out.write(
+            encode(
+                dict(
+                    meta=descriptor,
+                    package=dict(digest=digest(package), size=package.stat().st_size),
+                )
+            )
+        )
+        with package.open("rb") as data:
+            shutil.copyfileobj(data, out)

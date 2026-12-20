@@ -17,10 +17,8 @@ from pathlib import Path
 from shared.bundle import IMAGE
 from shared.common import name, publish, require
 
-from .delivery import INPUT_SUFFIXES, direct_recipe
-from .revision import resolve
-from .state import alerting
-from .store import ALL_SITES, paused_since
+from .build import INPUT_SUFFIXES, direct_recipe, resolve_source
+from .store import ALL_SITES, alerting, paused_since
 
 MAX_INPUT = 8 << 20
 PARAMETERS = {
@@ -334,7 +332,7 @@ class Handler:
         with tempfile.TemporaryDirectory(dir=self.paths.bundles) as tmp:
             capture = Path(tmp) / "source.pack" if build else None
             try:
-                pinned = resolve(
+                pinned = resolve_source(
                     cfg["source"],
                     given["simopus_revision"],
                     given.get("simopus_ref", ""),

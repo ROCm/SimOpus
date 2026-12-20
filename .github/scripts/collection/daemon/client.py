@@ -18,7 +18,7 @@ from pathlib import Path
 
 from shared.common import digest, encode, require
 
-from .delivery import INPUT_SUFFIXES
+from .build import INPUT_SUFFIXES
 
 # Exit statuses of `wait`, which a workflow turns into job results.
 READY, ATTENTION, CANCELLED, WAITING = 0, 1, 2, 75
@@ -256,9 +256,7 @@ def fetch(path, request, output):
 
     def intact(folder):
         return all(
-            (file := folder.joinpath(*entry["name"].split("/"))).is_file()
-            and file.stat().st_size == entry["size"]
-            and digest(file) == entry["digest"]
+            same(folder.joinpath(*entry["name"].split("/")), entry)
             for entry in manifest["files"]
         )
 

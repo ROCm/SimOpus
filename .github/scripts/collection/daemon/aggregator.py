@@ -14,14 +14,21 @@ import shutil
 import time
 from collections import Counter
 
-from shared.common import digest, encode, require, sync
+from shared.common import (
+    MAX_DATABASE,
+    digest,
+    durable,
+    encode,
+    matches,
+    receive,
+    require,
+    sync,
+)
 from shared.models import fingerprint
 from shared.perfdb import database
-from shared.transfer import MAX_DATABASE, receive
 
 from .isolated import exchange
 from .snapshot import check_facts
-from .state import durable, matches
 from .store import Conflict
 
 log = logging.getLogger("daemon")

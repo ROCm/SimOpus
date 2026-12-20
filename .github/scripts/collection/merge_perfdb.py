@@ -9,8 +9,7 @@ import yaml
 from daemon.client import input_name, origin
 from daemon.helpers.merge_release import merge
 from daemon.helpers.seed import create_seed
-from daemon.state import matches
-from shared.common import digest, has_receipt, name, publish, read, require
+from shared.common import digest, has_receipt, matches, name, publish, read, require
 from shared.perfdb import database
 
 

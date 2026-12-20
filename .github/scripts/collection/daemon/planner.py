@@ -12,12 +12,10 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from shared.common import name, publish, require
-from shared.transfer import receive
+from shared.common import matches, name, publish, receive, require
 
 from .build import checkpoint_needs
 from .isolated import Unavailable, exchange
-from .state import matches
 
 
 class Waiting(Exception):

@@ -1,15 +1,104 @@
-"""Call the site agent over SSH or on the daemon host."""
+"""Deploy the daemon's trusted agent and call it locally or over SSH."""
 
+import io
 import json
+import logging
 import os
-import shutil
+import shlex
 import subprocess
-import tempfile
+import sys
+import zipfile
+from functools import cache
 from pathlib import Path
 
-from shared.common import encode, name, require
+from shared import settings
+from shared.common import encode, name, open_regular, request_stream, require
 
-from . import bootstrap, deployment
+from . import bootstrap
+
+SOURCE = Path(__file__).resolve().parents[1]
+log = logging.getLogger("daemon")
+
+
+@cache
+def program():
+    """Pack a deterministic, directly executable Python application."""
+    archive = io.BytesIO()
+    archive.write(b"#!/usr/bin/env -S python3 -IB\n")
+    with zipfile.ZipFile(archive, "w") as app:
+        files = {"__main__.py": SOURCE / "collection-agent"}
+        for package in ("agent", "shared"):
+            folder = SOURCE / package
+            require(
+                not folder.is_symlink() and (folder / "__init__.py").is_file(),
+                "missing or linked agent package",
+            )
+            for path in sorted(folder.glob("*.py")):
+                files[path.relative_to(SOURCE).as_posix()] = path
+        for name, path in files.items():
+            with open_regular(path) as source:
+                app.writestr(zipfile.ZipInfo(name), source.read(), zipfile.ZIP_DEFLATED)
+    with open_regular(SOURCE / "collection-worker.sh") as worker:
+        with open_regular(SOURCE / "allocated-devices.py") as mapper:
+            return archive.getvalue(), worker.read(), mapper.read()
+
+
+def managed(site):
+    return "ssh" in site or (
+        site.get("backend") in ("slurm", "direct") and "worker" not in site
+    )
+
+
+def check_policy(site):
+    root = site.get("root")
+    require(
+        isinstance(root, str)
+        and Path(root).is_absolute()
+        and ".." not in Path(root).parts
+        and Path(root).parent != Path(root)
+        and not any(c in root for c in "\0\n\r"),
+        "expected an absolute private site root",
+    )
+    require(site.get("backend") in settings.BACKENDS, "missing site backend")
+    require(
+        "gateway" not in site and "worker" not in site,
+        "managed agent sets its own gateway and worker",
+    )
+
+
+class Release:
+    def __init__(self, site):
+        check_policy(site)
+        policy = {
+            key: value
+            for key, value in site.items()
+            if key not in ("ssh", "ssh_config", "transfer_timeout")
+        }
+        self.contents = (*program(), encode(policy))
+        self.path = Path(site["root"]) / "agents" / bootstrap.identity(self.contents)
+
+    def command(self, action, remote):
+        source = Path(bootstrap.__file__).read_text()
+        args = ["-IB", "-c", source, action, str(self.path)]
+        if remote:
+            return shlex.join(["python3", *args])
+        return [sys.executable, *args]
+
+    def publish(self, command):
+        payload = b"".join(len(data).to_bytes(4) + data for data in self.contents)
+        log.info("Deploying collection-agent to %s", self.path)
+        try:
+            subprocess.run(
+                command,
+                input=payload,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=60,
+            )
+        except subprocess.SubprocessError:
+            log.error("Could not deploy collection-agent to %s", self.path)
+            raise OSError("collection-agent deployment failed") from None
 
 
 def ssh(endpoint, command):
@@ -36,23 +125,6 @@ def ssh(endpoint, command):
     return [*options, name(endpoint["ssh"]), command]
 
 
-def send(cmd, data, file, *, timeout=300):
-    with tempfile.TemporaryFile() as stdin:
-        stdin.write(data)
-        with file.open("rb") as src:
-            shutil.copyfileobj(src, stdin)
-        stdin.seek(0)
-        # Neither gateway output nor its stderr is a workflow command.
-        return subprocess.run(
-            cmd,
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            check=True,
-        ).stdout
-
-
 class Client:
     def __init__(self, config):
         self.config = config
@@ -60,7 +132,7 @@ class Client:
     def call(self, action, payload, path=None):
         upload = action == "submit-bundle"
         require(path is None or upload or action == "retrieve", "invalid transfer")
-        if not deployment.managed(self.config):
+        if not managed(self.config):
             # A runner can also host a site with a local worker.
             from agent.site import Site
 
@@ -81,7 +153,7 @@ class Client:
             raise
 
     def agent_call(self, action, payload, path):
-        release = deployment.Release(self.config)
+        release = Release(self.config)
         remote = "ssh" in self.config
 
         def command(operation):
@@ -106,7 +178,16 @@ class Client:
         require(type(transfer) is int and transfer > 0, "invalid transfer_timeout")
         data = bootstrap.REQUEST + encode([action, payload])
         if action == "submit-bundle":
-            return json.loads(send(cmd, data, path, timeout=transfer))
+            with request_stream(data, [path]) as stream:
+                reply = subprocess.run(
+                    cmd,
+                    stdin=stream,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=transfer,
+                    check=True,
+                )
+            return json.loads(reply.stdout)
         if path:
             with path.open("wb") as f:
                 subprocess.run(

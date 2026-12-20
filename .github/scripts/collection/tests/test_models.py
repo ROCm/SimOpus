@@ -12,7 +12,7 @@ import pytest
 from agent import checkpoints, worker
 from agent.site import Site
 from daemon import snapshot
-from daemon.delivery import recipe_id
+from daemon.build import recipe_id
 from shared import models
 from shared.common import digest, encode, read
 from conftest import container_site, staged

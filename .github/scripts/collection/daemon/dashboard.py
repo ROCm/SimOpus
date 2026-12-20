@@ -21,8 +21,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config
-from .state import alerting
-from .store import ALL_SITES, IN_FLIGHT, paused_since, read_only, read_queues
+from .store import ALL_SITES, IN_FLIGHT, alerting, paused_since, read_only, read_queues
 
 log = logging.getLogger("daemon.dashboard")
 

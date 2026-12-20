@@ -13,34 +13,12 @@ import pytest
 from agent import worker
 from shared.bundle import environment, inspect_bundle
 from shared.common import digest, read
-from conftest import git, local, prepare
+from conftest import cpu_samples, git, local, prepare
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
 pytestmark = pytest.mark.skipif(
     not source, reason="set SIMOPUS_COLLECTION_SOURCE to an isolated clean checkout"
 )
-
-
-def cpu_samples(monkeypatch, *timings):
-    """Keep the production command and isolate hardware stubs to its subprocess."""
-    original = worker.collect
-    values = iter(timings)
-
-    def fixture(cmd, env, work, dest, direct):
-        # The command is validated before scratch exists. Install the fixture
-        # only when the worker is ready to launch the actual Collector CLI.
-        bundle = Path(env["PYTHONPATH"]).parent
-        shutil.copyfile(
-            Path(__file__).with_name("cpu_fixture.py"), work / "sitecustomize.py"
-        )
-        env["PYTHONPATH"] += os.pathsep + str(work)
-        env["SIMOPUS_COLLECTION_TEST_SAMPLE_MS"] = str(next(values))
-        env["SIMOPUS_COLLECTION_TEST_FRAMEWORK"] = read(bundle / "bundle.json")[
-            "framework"
-        ]
-        return original(cmd, env, work, dest, direct)
-
-    monkeypatch.setattr(worker, "collect", fixture)
 
 
 @pytest.fixture(scope="module")

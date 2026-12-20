@@ -8,14 +8,17 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from shared.bundle import describe_bundle, inspect_bundle
+from shared.bundle import describe_bundle, inspect_bundle, receive_bundle
 from shared.common import (
     InvalidReceipt,
     digest,
     has_receipt,
+    header,
     name,
     publish,
     read,
@@ -29,7 +32,6 @@ from shared.models import (
     verify_models,
 )
 from shared.settings import check_site_options
-from shared.transfer import header
 
 from .batch import (
     allocation,
@@ -44,7 +46,6 @@ from .batch import (
     validate_capacity,
 )
 from .checkpoints import cache_hints
-from .install import BundleTransferError, install
 from .worker import (
     approved_image,
     check_rocm_devices,
@@ -64,6 +65,10 @@ DIRECT_ENV = (
     "DOCKER_HOST",
     "CONTAINER_HOST",
 )
+
+
+class BundleTransferError(ValueError):
+    """The archive could not be authenticated. No placement decision is possible."""
 
 
 def scratch_report(scratch):
@@ -158,6 +163,49 @@ class Site:
         except ValueError:
             return {"bundle": None, "can_install": False}
         return {"bundle": None}
+
+    def check_installation(self, meta, mounts):
+        require(
+            meta["image"] in self.config.get("images", []) and meta["image"],
+            "unapproved execution image",
+        )
+        require(
+            approved(meta["model_paths"].values(), mounts),
+            "unapproved model mount",
+        )
+
+    def install_bundle(self, intent, incoming):
+        """Publish only an authenticated bundle approved by this site."""
+        folder = self.bundle(intent)
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            try:
+                candidate, check = receive_bundle(
+                    incoming, Path(tmp), intent, last=True
+                )
+                require(
+                    all(
+                        check[k] == intent[k] for k in ("revision", "recipe", "models")
+                    ),
+                    "wrong bundle contents",
+                )
+                meta = inspect_bundle(candidate)
+            except (ValueError, TypeError, KeyError, EOFError, tarfile.TarError) as exc:
+                raise BundleTransferError("unverified bundle transfer") from exc
+            mounts = self.config.get("model_mounts", {})
+            self.check_installation(meta, mounts)
+            verify_models(meta, mounts, cache=self.root / "verified-models")
+            for root, _, _ in os.walk(candidate, topdown=False):
+                sync(root)
+            with (folder.parent / ".install.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if folder.exists():
+                    require(
+                        describe_bundle(folder) == check, "immutable build collision"
+                    )
+                else:
+                    candidate.rename(folder)
+                    sync(folder.parent)
 
     def check_approval(self, intent):
         """Check declared policy even before the first package reaches this site."""
@@ -331,7 +379,7 @@ class Site:
         if incoming is not None:
             # Verify the transfer before the site makes a placement decision.
             # No claim or native submission can precede atomic installation.
-            install(self.bundle(intent), intent, incoming, self.config)
+            self.install_bundle(intent, incoming)
         meta = self.describe(intent)
         require(
             meta["bundle"] == intent["bundle"]

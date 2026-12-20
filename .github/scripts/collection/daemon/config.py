@@ -9,8 +9,7 @@ from pathlib import Path
 from shared.common import name, read, require
 from shared.settings import check_site_options
 
-from . import deployment
-from .gateway import Client
+from . import gateway
 from .isolated import CLEANUP_SECONDS
 
 CONFIG = "/etc/collection-daemon/daemon.json"
@@ -52,8 +51,8 @@ def load(path):
         name(alias)
         require(isinstance(site, dict), "invalid site entry")
         check_site_options(site)
-        if deployment.managed(site):
-            deployment.check_policy(site)
+        if gateway.managed(site):
+            gateway.check_policy(site)
         features = site.get("features", [])
         require(
             isinstance(features, list) and set(features) <= FEATURES,
@@ -198,7 +197,7 @@ class Sites:
         # What only the Daemon reads of an entry.
         for key in ("features", "max_in_flight", "interval", "framework", "image"):
             settings.pop(key, None)
-        return Client(settings)
+        return gateway.Client(settings)
 
     def supports(self, alias, feature):
         return feature in self.settings(alias).get("features", [])

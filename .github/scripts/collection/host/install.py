@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent
 sys.path.insert(0, str(SOURCE))
-from daemon import client, config, deployment  # noqa: E402
+from daemon import client, config, gateway  # noqa: E402
 from shared.common import digest, encode, read, require  # noqa: E402
 from host import runner  # noqa: E402
 
@@ -447,7 +447,7 @@ def install(args):
             stream.flush()
             config.load(stream.name)
         for site in cfg["sites"].values():
-            deployment.check_policy(site)
+            gateway.check_policy(site)
             require(site["backend"] in ("slurm", "direct"), "unsupported site backend")
         repository = cfg["source_id"]
         require(
