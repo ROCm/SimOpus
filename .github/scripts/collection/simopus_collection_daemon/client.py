@@ -54,6 +54,8 @@ SUMMARY = (
     ("Pending", ("PENDING", "INTENT")),
     ("Unknown", ("UNKNOWN",)),
     ("Failed", ("NEEDS_ATTENTION",)),
+    ("Aborting", ("ABORTING",)),
+    ("Aborted", ("ABORTED",)),
     ("Cancelled", ("CANCELLED",)),
 )
 
@@ -311,6 +313,10 @@ def site_table(answer):
             f"{row['site']:<24}{'paused' if row['paused'] else 'active':<10}"
             f"{row['in_flight']:>10}{limit:>8}{row['queued']:>8}"
         )
+    if answer.get("dispatch_paused"):
+        lines.append("Queue B dispatch is paused globally.")
+    for site, count in answer.get("aborting", {}).items():
+        lines.append(f"Waiting for {site} to confirm {count} stop(s).")
     return "\n".join(lines)
 
 
@@ -331,29 +337,24 @@ def node_table(answer):
     return "\n".join(lines)
 
 
-def aborted(answer):
-    """What `abort` did to each attempt the site held, and where the tasks go."""
-    lines = [f"Site {answer['site']} is paused."]
-    told = {
-        "stopping": "is being stopped. Its task is queued again for site {next}",
-        "kept": "has finished measuring. Its result is still collected",
-        "cancelled": "was cancelled before. Its task waits for a person",
-        "ended": "ended meanwhile",
-    }
-    for item in answer["attempts"]:
-        lines.append(
-            f"Attempt {item['attempt']} of task {item['task']} of {item['request']} "
-            + told[item["action"]].format(next=item.get("next"))
-            + "."
-        )
-    for item in answer["moved"]:
-        lines.append(
-            f"Queued task {item['task']} of {item['request']} moves to site "
-            f"{answer['to']}."
-        )
-    if not answer["attempts"]:
-        lines.append("The site held no unfinished attempt.")
-    return "\n".join(lines)
+def abort(path, site, timeout):
+    """Register once, then wait for evidence without repeating the operation."""
+    require(timeout >= 0, "abort timeout cannot be negative")
+    deadline = time.monotonic() + timeout
+    answer = call(path, dict(op="abort", site=site))
+    print(site_table(answer), flush=True)
+    while any(site is None or alias == site for alias in answer["aborting"]):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print(
+                "Stop confirmation pending. The daemon will keep checking.",
+                file=sys.stderr,
+            )
+            return WAITING
+        time.sleep(min(left, 2))
+        answer = call(path, dict(op="sites"))
+    print("No outstanding stops in the selected scope.")
+    return 0
 
 
 def answering(path, grace, interval=2):

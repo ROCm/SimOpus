@@ -1,4 +1,4 @@
-"""File identities and crash-safe publication on a POSIX store."""
+"""POSIX process cleanup, file identities and crash-safe publication."""
 
 import errno
 import hashlib
@@ -6,10 +6,30 @@ import io
 import json
 import os
 import re
-import stat
 import shutil
+import signal
+import stat
+import subprocess
 import tempfile
+from contextlib import suppress
 from pathlib import Path
+
+
+def stop_process(proc, *, group=False):
+    """Give the sandbox time to remove its container before forcing the group down."""
+    if proc.poll() is not None:
+        return
+    with suppress(ProcessLookupError):
+        if group:
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    try:
+        proc.wait(timeout=1 if group else 35)
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 
 class InvalidReceipt(OSError):

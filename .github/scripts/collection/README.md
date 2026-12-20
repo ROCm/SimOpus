@@ -9,7 +9,7 @@ the daemon over a Unix socket.
 The socket's filesystem permissions are the only access control. A job
 that can open the socket can perform every operation on every request,
 including fetching results, cancelling someone else's collection and
-pausing or aborting a site.
+pausing dispatch or aborting work across all sites.
 Keep the socket in a private directory. The `trusted_repositories` check
 is advisory because the client supplies the repository ID and run metadata.
 
@@ -311,9 +311,9 @@ takes one config, full plan or approved profile and a source revision.
 | `sites` | All sites | Show which sites are paused and their active and queued work |
 | `nodes` | Named site | Show node exclusions, scheduler capacity and cache hints. Use `--json` for revisions and timestamps |
 | `exclude`, `include` | Site and one or more nodes | Disable or enable nodes for new placements in a single operation |
-| `pause` | Named site | Give a site no new work. What it holds runs to its end |
-| `resume` | Named site | Give a paused site new work again |
-| `abort` | Queue again for the same site | Pause a site, stop what it holds and queue those tasks again |
+| `pause` | All sites | Hold new dispatches from Queue B and finish submitted work |
+| `resume` | All sites | Reopen dispatch and automatically requeue aborted tasks |
+| `abort` | All sites, 480-second wait | Pause dispatch and stop queued and running jobs |
 | `backup` | Same config as serve | Copy the scheduler database consistently to a new file |
 | `dashboard` | `127.0.0.1:8765` | Serve a read-only HTTP status page for Queue A and Queue B directly from `scheduler.sqlite` without touching the Daemon socket |
 | `site serve` | One request | Serve the restricted SSH gateway on standard input and output |
@@ -331,7 +331,7 @@ takes one config, full plan or approved profile and a source revision.
 | `2` | Cancelled request or invalid argument syntax |
 | `3` | `collector-run` found no daemon. The calling command collects by itself |
 | `69` | Daemon unreachable |
-| `75` | Wait deadline elapsed. The request can still be active |
+| `75` | The wait or abort deadline elapsed. The daemon keeps tracking the work |
 
 ## Read-only queue dashboard
 
@@ -371,6 +371,8 @@ in `submission_stage`.
 | `FINALIZING` | Results await sealing or retrieval |
 | `COMPLETED` | The daemon accepted the task result |
 | `ATTENTION` | The task needs investigation |
+| `ABORTING` | The daemon has requested a stop and is waiting for the site to confirm it |
+| `ABORTED` | The attempt ended abnormally. Its task waits for dispatch to resume |
 | `CANCELLED` | The task was cancelled |
 
 ## Tasks
@@ -495,26 +497,37 @@ commands, restrict access to the socket.
 
 ## Sites
 
-`pause SITE` stops the daemon from giving a site new work. The site
-finishes what it already holds and the daemon collects those results.
-New collections are still accepted. Their tasks wait in the queue, and
-`status` names the paused sites a request waits for. An attempt that never
-reached the site returns to the queue. `resume SITE` ends the pause. A
-pause outlives a daemon restart.
+Run these commands on a host with access to the daemon socket. Each command
+applies to all sites by default. An optional site alias limits the command to
+one site. The daemon stores the controls in `scheduler.sqlite` across restarts.
 
-`abort SITE` pauses the site and stops every unfinished attempt there. A
-task returns to the queue only after the site confirms that its attempt
-ended, so a site that cannot answer keeps its attempts. No retry is spent.
-A measurement that has already finished is kept and collected. Repeating
-the command changes nothing and finishes an abort that was cut off.
-Cancelling one of the stopped attempts by itself keeps its task from
-starting again.
+| Command | Effect |
+| --- | --- |
+| `simopus-collection-daemon pause [SITE]` | Stop dispatch from Queue B. Already submitted jobs, including jobs queued in Slurm, can run to completion. The daemon continues polling, recovering, retrieving and merging results. |
+| `simopus-collection-daemon abort [SITE] [--timeout SECONDS]` | Pause dispatch and request a stop for every queued or running job belonging to this daemon in the selected scope. Wait for stop confirmations. |
+| `simopus-collection-daemon resume [SITE]` | Reopen dispatch for the selected scope. Return eligible `ABORTED` tasks to `PENDING` automatically. Each gets a fresh attempt without spending a retry. |
+| `simopus-collection-daemon sites --json` | Inspect the global pause, outstanding stop counts and the effective pause at each site. |
 
-Afterwards the tasks wait for the same site until `resume`. With
-`--to OTHER` they move to another site instead, together with the tasks
-that only waited for the aborted site. A task stays where its profile,
-its request features or the stated GPU model do not allow the other
-site. The daemon never moves a task to another site by itself.
+A global pause covers sites added later. A site-specific resume cannot override
+it. A global resume leaves independent site pauses and node exclusions intact.
+New requests can still enter Queue A while dispatch is paused. Tasks that
+never left Queue B remain eligible for dispatch.
+
+An abort records the pause and all stop requests in one transaction. The
+daemon checks each Slurm job against its attempt before calling `scancel`.
+A direct worker checks its cancellation file during checkpoint preparation,
+while waiting for an idle GPU and during collection. The daemon also withdraws
+attempts waiting for a direct slot. Completed measurements continue through
+sealing and delivery.
+
+Queue B shows `ABORTING` while the outcome is uncertain. If the site is
+unreachable, the daemon keeps checking. The abort client exits 75 if stops
+are still pending after the timeout. Use `--timeout 0` to register the abort
+and check once. A confirmed stop records `ABORTED` in the attempt history.
+The request stays active so a waiting workflow can continue. If dispatch
+already resumed, the daemon requeues the task as soon as the old attempt
+ends. Repeated resumes cannot start a second copy. A separate `cancel` of a
+request or attempt prevents automatic recovery of that work.
 
 ## Collecting through `simopus collector --run`
 
@@ -587,18 +600,27 @@ mount and approve their revisions in `model_downloads`.
 `collect.yml` checks out the commit, runs `simopus collector --run` and
 uploads the PerfDB with its manifest. A standalone runner creates a fresh
 empty database. A daemon supplies its own seed and delivers the result into
-a fresh directory. It
-never invokes the client, so it also collects on a runner that no daemon
-serves, in an environment that holds the collector runtime. A run can
+a fresh directory. The SimOpus CLI selects the daemon client when a socket
+is configured. A standalone runner needs the collector runtime. A run can
 hold one collection for each combination of inputs. Its `site`,
 `gpu`, `framework`, `image`, `cpus`, `mem`, `minutes` and `retries` inputs
 reach the daemon through the variables below and mean nothing without
 one. The job runs the SimOpus CLI of the checked-out commit with
 `python3`, so its environment needs Python, Git and the Python packages
 SimOpus depends on. With a daemon it needs no GPU and no framework.
-`collect-sites.yml` pauses, resumes or aborts a site.
-`collect-cancel.yml` cancels a request or a named task and attempt. Both
-invoke the installed client.
+
+The three manual controls run the installed client without inputs. Install
+the matching client and daemon release before using them. Update direct
+workers to pick up cancellation during checkpoint preparation.
+
+| Workflow | Installed command |
+| --- | --- |
+| [collection-daemon-abort](../../workflows/collection-daemon-abort.yml) | `simopus-collection-daemon abort` |
+| [collection-daemon-pause](../../workflows/collection-daemon-pause.yml) | `simopus-collection-daemon pause` |
+| [collection-daemon-resume](../../workflows/collection-daemon-resume.yml) | `simopus-collection-daemon resume` |
+
+See [Sites](#sites) for the effect on running jobs and recovery. Use the
+`cancel` CLI command to withdraw one request or one active attempt.
 
 `collect-gemm.yml` calls `collect.yml` once with `jobs/gemm.yaml`. The
 daemon decides how to divide the job into tasks and which site, framework
@@ -608,7 +630,7 @@ GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or
 the operator CLI. Give the runners that collect the `collect` label. A
 job holds its runner until the collection ends. Give one runner that
-reaches the socket the `collect-control` label for the other two
+reaches the socket the `collect-control` label for the three control
 workflows, and restrict access to all of them.
 
 | Variable | Default | Meaning |
@@ -621,8 +643,6 @@ workflows, and restrict access to all of them.
 | `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |
 | `SIMOPUS_COLLECTION_IN_CONFIG`, `SIMOPUS_COLLECTION_IN_PLAN`, `SIMOPUS_COLLECTION_IN_RUNNER` | Set by `collect.yml` | Inputs of the workflow for its shell steps |
 | `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by the collection workflows | Result directory, artifact name and artifact link of a collection or Dashboard merge |
-| `SIMOPUS_COLLECTION_OPERATION`, `SIMOPUS_COLLECTION_TO` | Set by `collect-sites.yml` | Operation and target site. The site itself is in `SIMOPUS_COLLECTION_SITE` |
-| `SIMOPUS_COLLECTION_REQUEST`, `SIMOPUS_COLLECTION_TASK`, `SIMOPUS_COLLECTION_ATTEMPT` | Set by `collect-cancel.yml` | What to cancel |
 | `SIMOPUS_COLLECTION_DEVICES` | Empty | Comma-separated device paths set by the launcher for Slurm |
 | `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | 1 | Parallel hash workers, 1 to 32, limited by CPU affinity |
 | `SIMOPUS_COLLECTION_TIMEOUT` | 1800 seconds | Isolation deadline supplied to the offline commands |

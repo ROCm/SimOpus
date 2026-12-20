@@ -9,7 +9,7 @@ import logging
 from collections import defaultdict
 
 from .state import new_intent
-from .store import Conflict
+from .store import ALL_SITES, Conflict
 
 log = logging.getLogger("simopus_collection_daemon")
 
@@ -172,6 +172,8 @@ class Dispatcher:
         started = []
         pending = defaultdict(list)
         paused = self.store.paused_sites()
+        if ALL_SITES in paused:
+            return []
         for task in self.store.pending_tasks():
             try:
                 if task["reroute"]:

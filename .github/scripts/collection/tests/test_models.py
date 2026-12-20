@@ -759,3 +759,43 @@ def test_private_blob_store_cannot_point_outside_the_cache(private_hub):
     with pytest.raises(ValueError, match="unsafe private"):
         models.prepare_weights(meta, spec, policy)
     assert calls == [("probe", primary / relative)]
+
+
+def test_direct_abort_stops_the_checkpoint_client(tmp_path):
+    from conftest import executable
+
+    python = tmp_path / "site-python"
+    cancel = tmp_path / "cancel.json"
+    pid = tmp_path / "pid"
+    executable(python, f'echo $$ > "{pid}"\ntouch "{cancel}"\nexec sleep 10')
+    with pytest.raises(ValueError, match="cancelled before measurement"):
+        models.site_snapshot(
+            {"python": str(python)},
+            "org/model",
+            tmp_path,
+            Path("snapshot"),
+            cancel=cancel,
+        )
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+
+
+def test_direct_abort_can_leave_a_shared_download_lock(
+    private_hub, monkeypatch, tmp_path
+):
+    import fcntl
+
+    meta, spec, policy, _, private, relative, _ = private_hub
+    private.mkdir(mode=0o700)
+    cancel = tmp_path / "cancel.json"
+
+    def probe(*args, **kwargs):
+        assert kwargs["probe"] and kwargs["cancel"] == cancel
+        cancel.touch()
+        return False
+
+    monkeypatch.setattr(models, "site_snapshot", probe)
+    with (private / (relative.parts[0] + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(ValueError, match="cancelled before measurement"):
+            models.prepare_weights(meta, spec, policy, cancel)

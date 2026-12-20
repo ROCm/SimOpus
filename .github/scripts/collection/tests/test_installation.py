@@ -13,6 +13,9 @@ import pytest
     [
         [],
         ["dashboard"],
+        ["pause"],
+        ["resume"],
+        ["abort"],
         ["site"],
         ["site", "work"],
         ["site", "builder"],

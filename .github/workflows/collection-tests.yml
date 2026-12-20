@@ -6,6 +6,7 @@ on:
       - .github/scripts/collection/**
       - .github/workflows/collect.yml
       - .github/workflows/collect-*.yml
+      - .github/workflows/collection-daemon-*.yml
       - .github/workflows/collection-tests.yml
 
 permissions:

@@ -25,9 +25,10 @@ from .common import (
     publish,
     read,
     require,
+    stop_process,
     sync,
 )
-from .containers import bounded_run, managed, resource_limits, run_options, stop_process
+from .containers import bounded_run, managed, resource_limits, run_options
 from .delivery import MAX_DATABASE, MAX_INPUT
 from .models import (
     approved,
@@ -890,7 +891,12 @@ def _execute(
                     measurement["placement"] = host_placement(site, meta["image"])
                 cmd, env = command(root, work, measurement, args)
                 try:
-                    prepared = prepare_weights(meta, spec, site.get("model_downloads"))
+                    prepared = prepare_weights(
+                        meta,
+                        spec,
+                        site.get("model_downloads"),
+                        dest / "cancel.json" if direct else None,
+                    )
                     if prepared:
                         measurement["mounts"] = prepared
                         cmd, env = command(root, work, measurement, args)

@@ -1,16 +1,15 @@
-"""Operator actions on a whole site: pause, resume and abort.
+"""Queue B dispatch, cancellation confirmation, recovery and operator commands."""
 
-A paused site gets no new work, keeps what it already holds and has its
-results collected. An aborted site is paused, and what it holds ends on the
-site's own word before the task waits in the queue again. Neither spends a
-retry, and every action here is also given twice.
-"""
+import json
+import time
+from pathlib import Path
 
 import pytest
-from conftest import container_site
+from conftest import container_site, executable, fake_runtime
 from perfctl.site import Site
 from simopus_collection_daemon import client, reconciler
-from simopus_collection_daemon.daemon import workflow_reply
+from simopus_collection_daemon.dashboard import read_snapshot
+from test_daemon_delivery import cli, operating, serving
 from test_daemon_faults import (
     TINY,
     Slurm,
@@ -89,7 +88,7 @@ def test_pause_outlives_a_restart_of_the_daemon(station):
 def test_only_a_configured_site_can_be_paused(station):
     start, *_ = station
     daemon = start()
-    for alias in ("nowhere", "", None, "a/b"):
+    for alias in ("nowhere", "", "*", "a/b"):
         with pytest.raises(ValueError, match="unknown site"):
             daemon.handler.pause(alias)
         with pytest.raises(ValueError, match="unknown site"):
@@ -220,84 +219,134 @@ def test_only_the_paused_site_waits(station, tmp_path):
 # -- abort -----------------------------------------------------------------
 
 
-def test_abort_stops_queued_and_running_jobs_and_queues_their_tasks_again(
+def test_global_pause_covers_new_sites_and_preserves_local_controls(station, tmp_path):
+    start, site, *_ = station
+    host = second_site(site, tmp_path)
+    daemon = start()
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    before = task(daemon)
+    for _ in range(2):
+        assert daemon.handler.pause()["dispatch_paused"]
+    daemon.store.close()
+    daemon = start(sites={"test": site, "host": host})
+    daemon.handler.submit(TINY | {"request": "r2", "site": "host"})
+    daemon.handler.submit(TINY | {"request": "r3"})
+    daemon.round()
+    assert task(daemon) == before
+    assert task(daemon, "r2")["status"] == task(daemon, "r3")["status"] == "PENDING"
+    assert daemon.handler.status("r2")["paused"] == ["host"]
+    assert all(s["paused"] for s in daemon.handler.site_list()["sites"])
+    Site(site).work(before["attempt"])
+    daemon.round()
+    assert daemon.handler.status("r1")["status"] == "READY"
+    daemon.handler.pause("host")
+    daemon.store.set_excluded("test", ["node2"], True)
+    daemon.handler.resume("test")
+    assert site_row(daemon)["paused"]
+    for _ in range(2):
+        assert not daemon.handler.resume()["dispatch_paused"]
+    assert site_row(daemon, "host")["paused"]
+    assert ("test", "node2") in daemon.store.excluded_nodes()
+    daemon.handler.resume("host")
+    daemon.round()
+    assert task(daemon, "r2")["status"] == "QUEUED"
+
+
+def test_abort_all_sites_waits_for_receipts_then_resumes_once(
     station, tmp_path, monkeypatch
 ):
     start, site, rev, _ = station
     add_parts(site, rev, "second")
     queue = Slurm(tmp_path / "slurm", monkeypatch)
     site = queue.site(site)
-    daemon = start(sites={"test": site})
-    daemon.handler.submit(TINY | {"request": "r1", "node": "node2"})
+    host = second_site(site, tmp_path)
+    sites = {
+        alias: dict(settings, max_in_flight=1, interval=3600)
+        for alias, settings in [("test", site), ("host", host)]
+    }
+    daemon = start(sites=sites)
+    daemon.handler.submit(TINY | {"request": "r1", "routes": {"second": "host"}})
     daemon.round()
     queue.set(301, "RUNNING")
+    daemon.reconciler.swept.clear()
     daemon.round()
-    first, second = task(daemon), task(daemon, name="second")
-    assert (first["status"], second["status"]) == ("QUEUED", "RUNNING")
+    assert [t["status"] for t in daemon.handler.status("r1")["tasks"]] == [
+        "QUEUED",
+        "RUNNING",
+    ]
     queue.hold("scancel.hold")
-    answer = daemon.handler.abort("test")
-    assert answer["to"] is None and answer["moved"] == []
-    assert [
-        (item["task"], item["action"], item["next"]) for item in answer["attempts"]
-    ] == [("gemm", "stopping", "test"), ("second", "stopping", "test")]
-    assert site_row(daemon)["paused"]
-    for _ in range(3):
+    for _ in range(2):
+        answer = daemon.handler.abort()
+        assert answer["dispatch_paused"] and answer["aborting"] == {
+            "test": 1,
+            "host": 1,
+        }
+        assert all(s["paused"] for s in answer["sites"])
         daemon.round()
-        # The scheduler has not confirmed yet. Nothing ends on a guess.
-        assert live_attempts(daemon) == {"gemm": ["test"], "second": ["test"]}
-        assert task(daemon)["attempts"] == 1
     assert sorted(queue.calls("scancel")) == ["300", "301"]
+    assert daemon.handler.status("r1")["counts"] == {"ABORTING": 2}
+    assert live_attempts(daemon) == {"gemm": ["test"], "second": ["host"]}
+    daemon.store.close()
+    daemon = start(sites=sites)
+    daemon.handler.submit(TINY | {"request": "r2"})
+    daemon.round()
+    assert task(daemon, "r2")["attempts"] == 0
     queue.set(300, "CANCELLED")
     queue.set(301, "CANCELLED")
-    for _ in range(3):
-        daemon.round()
-    for name in ("gemm", "second"):
-        waiting = task(daemon, name=name)
-        # Stopping a site is not a failed measurement.
-        assert (waiting["status"], waiting["attempts"], waiting["remaining"]) == (
-            "PENDING",
-            1,
-            1,
-        )
-    assert live_attempts(daemon) == {} and len(queue.calls("sbatch")) == 2
-    assert daemon.handler.status("r1")["status"] == "ACTIVE"
-    assert daemon.handler.status("r1")["paused"] == ["test"]
-    daemon.handler.resume("test")
     daemon.round()
-    for name in ("gemm", "second"):
-        again = task(daemon, name=name)
-        assert (again["status"], again["attempts"], again["remaining"]) == (
-            "QUEUED",
-            2,
-            1,
-        )
-        # The task goes back where its request sent it, node included.
-        assert (again["site"], again["node"]) == ("test", "node2")
+    assert daemon.handler.site_list()["aborting"] == {}
+    assert live_attempts(daemon) == {}
+    assert daemon.handler.status("r1")["status"] == "ACTIVE"
+    assert daemon.handler.status("r1")["counts"] == {"ABORTED": 2}
+    assert "Aborted" in client.summary(daemon.handler.status("r1"))
+    assert {f["status"] for f in daemon.handler.failures()["failures"]} == {"ABORTED"}
+    for item in daemon.handler.status("r1")["tasks"]:
+        assert item["remaining"] == 1 and item["attempts"] == 1
+        assert daemon.store.get_attempt(item["attempt"])["status"] == "ABORTED"
+    daemon.handler.abort()
+    for _ in range(2):
+        daemon.handler.resume()
+    assert daemon.handler.status("r1")["counts"] == {"PENDING": 2}
+    daemon.round()
+    assert daemon.handler.status("r1")["counts"] == {"QUEUED": 2}
+    assert task(daemon, "r2")["status"] == "PENDING"  # original request has priority
+    for item in daemon.handler.status("r1")["tasks"]:
+        assert item["remaining"] == 1 and item["attempts"] == 2
+        assert daemon.store.get_attempt(item["attempt"])["status"] == "QUEUED"
     assert len(queue.calls("sbatch")) == 4
+    assert sorted(queue.calls("scancel")) == ["300", "301"]
 
 
-def test_abort_given_twice_changes_nothing_more(station, tmp_path, monkeypatch):
+def test_resume_before_confirmation_does_not_duplicate_a_job_or_spend_a_retry(
+    station, tmp_path, monkeypatch
+):
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
     site = queue.site(site)
-    daemon = start(sites={"test": site})
+    host = second_site(site, tmp_path)
+    daemon = start(sites={"test": site, "host": host})
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
-    for _ in range(2):
-        daemon.handler.abort("test")
+    old = task(daemon)["attempt"]
+    daemon.handler.reroute("r1", "host")
+    queue.hold("scancel.hold")
+    daemon.handler.abort()
+    daemon.handler.resume()
+    for _ in range(3):
         daemon.round()
-    assert queue.calls("scancel") == ["300"]
-    daemon.round()
-    daemon.handler.abort("test")
-    daemon.round()
-    waiting = task(daemon)
-    assert (waiting["status"], waiting["attempts"], waiting["remaining"]) == (
-        "PENDING",
-        1,
-        1,
-    )
-    assert daemon.handler.abort("test")["attempts"] == []
+    assert task(daemon)["status"] == "ABORTING" and task(daemon)["reroute"] is None
     assert queue.calls("scancel") == ["300"] and len(queue.calls("sbatch")) == 1
+    daemon.store.close()
+    daemon = start(sites={"test": site, "host": host})
+    queue.set(300, "CANCELLED")
+    daemon.round()
+    daemon.round()
+    current = task(daemon)
+    assert current["status"] == "QUEUED" and current["attempts"] == 2
+    assert current["site"] == "test" and current["remaining"] == 1
+    assert len(queue.calls("sbatch")) == 2 and current["attempt"] != old
+    assert daemon.store.get_attempt(old)["status"] == "ABORTED"
 
 
 def test_abort_keeps_a_measurement_that_has_finished(station):
@@ -306,212 +355,149 @@ def test_abort_keeps_a_measurement_that_has_finished(station):
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
     attempt = task(daemon)["attempt"]
-    # The worker finishes before the Daemon looks again.
     Site(site).work(attempt)
-    daemon.handler.abort("test")
+    daemon.handler.abort()
     daemon.round()
     assert daemon.handler.status("r1")["status"] == "READY"
     assert task(daemon)["attempts"] == 1
+    assert daemon.handler.site_list()["aborting"] == {}
 
 
-def test_abort_leaves_a_staged_result_to_be_collected(station):
-    start, site, *_ = station
+@pytest.mark.parametrize("status", ["STAGED", "SEALED"])
+def test_abort_leaves_completed_measurements_to_be_collected(station, status):
+    start, *_ = station
     daemon = start()
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
     attempt = daemon.store.get_attempt(task(daemon)["attempt"])
     found = daemon.store.get_task(attempt["task"])
     daemon.store.update_attempt(
-        dict(attempt, status="STAGED"), dict(found, status="STAGED")
+        dict(attempt, status=status), dict(found, status=status)
     )
-    [item] = daemon.handler.abort("test")["attempts"]
-    assert item["action"] == "kept"
-    flags = daemon.store.get_attempt(attempt["id"])["flags"]
-    assert "cancel_requested" not in flags and "requeue" not in flags
+    assert daemon.handler.abort()["aborting"] == {}
+    assert task(daemon)["status"] == status
+    assert "cancel_requested" not in task_flags(daemon)
 
 
-def test_abort_takes_back_what_never_left_the_daemon(station):
-    start, site, *_ = station
-    daemon = start()
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.plan()
-    daemon.dispatcher.step()
-    [item] = daemon.handler.abort("test")["attempts"]
-    assert item["action"] == "stopping"
-    daemon.round()
-    waiting = task(daemon)
-    assert (waiting["status"], waiting["attempts"], waiting["remaining"]) == (
-        "PENDING",
-        1,
-        1,
-    )
-    assert folders(site) == [] and live_attempts(daemon) == {}
-
-
-def test_abort_waits_for_a_site_that_cannot_answer(station, tmp_path, monkeypatch):
+def test_abort_while_site_offline_remains_pending_even_after_resume(
+    station, tmp_path, monkeypatch
+):
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
     site = queue.site(site)
     daemon = start(sites={"test": site})
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
-    daemon.handler.abort("test")
+    daemon.handler.abort()
+    daemon.handler.resume()
     with site_calls(monkeypatch, unreachable(site)):
         for _ in range(3):
             daemon.round()
-            # Without the site's word its job may still run.
             assert live_attempts(daemon) == {"gemm": ["test"]}
-            assert task(daemon)["attempts"] == 1
+            assert task(daemon)["status"] == "ABORTING"
     assert queue.calls("scancel") == []
     for _ in range(3):
         daemon.round()
-    assert queue.calls("scancel") == ["300"]
-    assert task(daemon)["status"] == "PENDING" and task(daemon)["remaining"] == 1
+    assert queue.calls("scancel") == ["300"] and len(queue.calls("sbatch")) == 2
+    assert task(daemon)["status"] == "QUEUED" and task(daemon)["remaining"] == 1
 
 
-def test_abort_moves_tasks_to_a_site_that_may_run_them(station, tmp_path, monkeypatch):
-    start, site, *_ = station
-    container_site(site)
-    host = second_site(site, tmp_path)
-    queue = Slurm(tmp_path / "slurm", monkeypatch)
-    site = queue.site(site)
-    daemon = start(
-        sites={"test": dict(site, max_in_flight=1), "host": host, "third": host},
-        profiles={"tiny": {"sites": ["test", "host"]}},
-    )
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.handler.submit(TINY | {"request": "r2"})
-    daemon.round()
-    assert task(daemon, "r1")["status"] == "QUEUED"
-    assert task(daemon, "r2")["status"] == "PENDING"
-    with pytest.raises(ValueError, match="another site"):
-        daemon.handler.abort("test", "test")
-    with pytest.raises(ValueError, match="unknown site"):
-        daemon.handler.abort("test", "nowhere")
-    assert not site_row(daemon)["paused"]
-    # The profile does not allow the third site. Everything stays for `test`.
-    answer = daemon.handler.abort("test", "third")
-    assert answer["moved"] == [] and answer["attempts"][0]["next"] == "test"
-    daemon.handler.resume("test")
-    answer = daemon.handler.abort("test", "host")
-    assert answer["attempts"][0]["next"] == "host"
-    assert answer["moved"] == [dict(request="r2", task="gemm")]
-    for _ in range(4):
-        daemon.round()
-        assert all(len(v) == 1 for v in live_attempts(daemon, "r1").values())
-    for request in ("r1", "r2"):
-        moved = task(daemon, request)
-        assert (moved["status"], moved["site"], moved["remaining"]) == (
-            "QUEUED",
-            "host",
-            1,
-        )
-        assert moved["reroute"] is None
-    assert queue.calls("scancel") == ["300"] and len(queue.calls("sbatch")) == 1
-    for request in ("r1", "r2"):
-        Site(host).work(task(daemon, request)["attempt"])
-    daemon.round()
-    assert daemon.handler.status("r1")["status"] == "READY"
-    assert daemon.handler.status("r2")["status"] == "READY"
-
-
-def test_no_task_moves_to_a_site_of_another_gpu_model(station, tmp_path):
-    start, site, *_ = station
-    host = dict(second_site(site, tmp_path), gpu="mi325x")
-    daemon = start(sites={"test": site, "host": host})
-    daemon.handler.submit(TINY | {"request": "r1", "retries": 0})
-    daemon.handler.pause("test")
-    daemon.round()
-    assert daemon.store.get_request("r1")["resolved"]["gpu"] == "mi355x"
-    answer = daemon.handler.abort("test", "host")
-    assert answer["moved"] == [] and answer["attempts"] == []
-    with pytest.raises(ValueError, match="measures mi325x"):
-        daemon.handler.reroute("r1", "host")
-    daemon.round()
-    assert task(daemon)["status"] == "PENDING" and folders(host) == []
-
-
-def test_attempt_cancelled_by_itself_is_not_queued_again_by_abort(
-    station, tmp_path, monkeypatch
+@pytest.mark.parametrize("action", ["observe", "submit"])
+def test_abort_registered_during_site_call_is_not_overwritten(
+    station, tmp_path, monkeypatch, action
 ):
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
-    site = queue.site(site)
-    daemon = start(sites={"test": site})
+    daemon = start(sites={"test": queue.site(site)})
     daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.round()
-    attempt = task(daemon)["attempt"]
-    daemon.handler.cancel("r1", "gemm", attempt)
-    [item] = daemon.handler.abort("test")["attempts"]
-    assert item["action"] == "cancelled"
-    for _ in range(4):
+    if action == "observe":
         daemon.round()
-    assert task(daemon)["status"] == "NEEDS_ATTENTION" and task(daemon)["attempts"] == 1
-
-
-def test_cancelling_an_attempt_outranks_an_abort(station, tmp_path, monkeypatch):
-    start, site, *_ = station
-    queue = Slurm(tmp_path / "slurm", monkeypatch)
-    site = queue.site(site)
-    daemon = start(sites={"test": site})
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.round()
-    attempt = task(daemon)["attempt"]
-    queue.hold("scancel.hold")
-    daemon.handler.abort("test")
-    daemon.round()
-    daemon.handler.cancel("r1", "gemm", attempt)
-    queue.set(300, "CANCELLED")
-    for _ in range(4):
-        daemon.round()
-    stopped = task(daemon)
-    assert (stopped["status"], stopped["attempts"], stopped["remaining"]) == (
-        "NEEDS_ATTENTION",
-        1,
-        1,
-    )
-
-
-def test_abort_of_a_cancelled_request_leaves_it_cancelled(
-    station, tmp_path, monkeypatch
-):
-    start, site, *_ = station
-    queue = Slurm(tmp_path / "slurm", monkeypatch)
-    site = queue.site(site)
-    daemon = start(sites={"test": site})
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.round()
-    daemon.handler.cancel("r1")
-    [item] = daemon.handler.abort("test")["attempts"]
-    assert item["action"] == "ended"
-    for _ in range(4):
-        daemon.round()
-    assert daemon.handler.status("r1")["status"] == "CANCELLED"
-    assert task(daemon)["status"] == "CANCELLED"
-
-
-def test_abort_registered_during_a_site_call_is_not_overwritten(
-    station, tmp_path, monkeypatch
-):
-    start, site, *_ = station
-    queue = Slurm(tmp_path / "slurm", monkeypatch)
-    site = queue.site(site)
-    daemon = start(sites={"test": site})
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.round()
     done = []
 
-    def during(client, action, payload):
-        if action == "observe" and not done:
-            done.append(as_operator(daemon, "abort", "test"))
+    def during(client, op, payload):
+        if op == action and not done:
+            done.append(as_operator(daemon, "abort"))
 
     with site_calls(monkeypatch, during):
         daemon.round()
-    assert done[0]["attempts"][0]["action"] == "stopping"
-    for _ in range(4):
+    assert done[0]["aborting"] == {"test": 1}
+    for _ in range(3):
         daemon.round()
     assert queue.calls("scancel") == ["300"]
-    assert task(daemon)["status"] == "PENDING" and task(daemon)["remaining"] == 1
+    assert task(daemon)["status"] == "ABORTED" and task(daemon)["remaining"] == 1
+
+
+def test_abort_transaction_rolls_back_every_site_on_error(
+    station, tmp_path, monkeypatch
+):
+    start, site, *_ = station
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    daemon = start(sites={"test": queue.site(site)})
+    for request in ("r1", "r2"):
+        daemon.handler.submit(TINY | {"request": request})
+    daemon.round()
+    update = daemon.store.update
+
+    def interrupted(db, table, value):
+        if table == "tasks" and value["request"] == "r2":
+            raise RuntimeError("interrupted")
+        update(db, table, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(daemon.store, "update", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            daemon.handler.abort()
+    assert not site_row(daemon)["paused"]
+    for request in ("r1", "r2"):
+        assert task(daemon, request)["status"] == "QUEUED"
+        assert "cancel_requested" not in task_flags(daemon, request)
+
+
+def test_abort_withdraws_direct_worker_and_slot_waiter(station, tmp_path, monkeypatch):
+    start, site, *_ = station
+    fake_runtime(tmp_path, monkeypatch)
+    release = Path(__file__).resolve().parents[1]
+    settings = tmp_path / "direct.json"
+    worker = tmp_path / "worker"
+    marker = tmp_path / "started"
+    executable(
+        worker,
+        f'exec "{release}/simopus-collection-daemon" site work "{settings}" "$1"',
+    )
+    executable(tmp_path / "podman", f'touch "{marker}"\nexec sleep 30')
+    direct = dict(
+        container_site(site),
+        backend="direct",
+        worker=str(worker),
+        gpu_count=1,
+        isolated=True,
+        direct_node="node1",
+    )
+    settings.write_text(json.dumps(direct))
+    daemon = start(sites={"test": direct})
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    deadline = time.monotonic() + 15
+    try:
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert marker.exists()
+        daemon.handler.submit(TINY | {"request": "r2"})
+        daemon.round()
+        assert task(daemon)["status"] == "RUNNING"
+        assert task(daemon, "r2")["status"] == "WAITING_FOR_SLOT"
+    finally:
+        daemon.handler.abort()
+        daemon.round()
+    while daemon.store.aborting() and time.monotonic() < deadline:
+        time.sleep(0.03)
+        daemon.round()
+    assert not daemon.store.aborting()
+    for request in ("r1", "r2"):
+        assert task(daemon, request)["status"] == "ABORTED"
+        assert task(daemon, request)["attempts"] == 1
+    daemon.handler.resume()
+    assert {t["request"] for t in daemon.store.pending_tasks()} == {"r1", "r2"}
 
 
 # -- actions that land between two steps of the main loop ------------------
@@ -527,7 +513,7 @@ def test_pause_during_a_pass_stops_the_submission_it_precedes(station, monkeypat
 
     def pause_first():
         # The pass has read which sites are paused. The pause lands now.
-        as_operator(daemon, "pause", "test")
+        as_operator(daemon, "pause")
         return listed()
 
     monkeypatch.setattr(daemon.store, "open_attempts", pause_first)
@@ -561,7 +547,7 @@ def test_pause_during_dispatch_leaves_the_task_in_the_queue(station, monkeypatch
         if not paused:
             # The dispatcher has read which sites are paused. The pause lands now.
             paused.append(True)
-            as_operator(daemon, "pause", "test")
+            as_operator(daemon, "pause")
         return found
 
     monkeypatch.setattr(daemon.store, "pending_tasks", pause_first)
@@ -586,156 +572,213 @@ def test_attempt_that_never_left_the_daemon_cannot_be_cancelled_by_itself(statio
     assert task(daemon)["status"] == "PENDING" and folders(site) == []
 
 
-@pytest.mark.parametrize("to", [None, "host"])
-def test_cancel_after_abort_keeps_a_lost_submission_from_starting_again(
-    station, tmp_path, monkeypatch, to
-):
+def test_resume_does_not_repeat_a_submission_with_a_lost_reply(station, monkeypatch):
     start, site, *_ = station
-    host = second_site(site, tmp_path)
-    daemon = start(sites={"test": site, "host": host})
+    daemon = start()
     daemon.handler.submit(TINY | {"request": "r1"})
     with site_calls(monkeypatch, unreachable(site, actions=["submit"])):
         daemon.round()
-    attempt = task(daemon)["attempt"]
-    daemon.handler.abort("test", to)
-    daemon.handler.cancel("r1", "gemm", attempt)
-    monkeypatch.setattr(reconciler, "QUIET", 0)
-    daemon.round()
-    daemon.handler.resume("test")
-    for _ in range(3):
-        daemon.round()
-    stopped = task(daemon)
-    assert (stopped["status"], stopped["attempts"], stopped["remaining"]) == (
-        "NEEDS_ATTENTION",
-        1,
-        1,
-    )
-    assert folders(site) == [] and folders(host) == []
-
-
-@pytest.mark.parametrize("to", [None, "host"])
-def test_resume_does_not_send_an_aborted_submission_again(
-    station, tmp_path, monkeypatch, to
-):
-    start, site, *_ = station
-    host = second_site(site, tmp_path)
-    daemon = start(sites={"test": site, "host": host})
-    daemon.handler.submit(TINY | {"request": "r1"})
-    with site_calls(monkeypatch, unreachable(site, actions=["submit"])):
-        daemon.round()
-    daemon.handler.abort("test", to)
-    daemon.handler.resume("test")
+    daemon.handler.abort()
+    daemon.handler.resume()
     with site_calls(monkeypatch) as seen:
         for _ in range(3):
             daemon.round()
-    # The lost submission may still arrive. It is waited out, never repeated.
     assert {action for action, _ in seen} == {"observe"}
-    assert live_attempts(daemon) == {"gemm": ["test"]} and folders(site) == []
+    assert task(daemon)["status"] == "ABORTING" and folders(site) == []
     monkeypatch.setattr(reconciler, "QUIET", 0)
+    old = task(daemon)["attempt"]
     daemon.round()
-    assert task(daemon)["status"] == "PENDING" and live_attempts(daemon) == {}
+    assert daemon.store.get_attempt(old)["status"] == "ABORTED"
     daemon.round()
-    again = task(daemon)
-    assert (again["status"], again["site"], again["attempts"], again["remaining"]) == (
-        "QUEUED",
-        to or "test",
-        2,
-        1,
-    )
+    assert task(daemon)["status"] == "QUEUED" and task(daemon)["attempts"] == 2
+    assert folders(site) == [task(daemon)["attempt"]] and task(daemon)["attempt"] != old
 
 
-def test_cancel_after_the_aborted_task_is_queued_again_still_holds(
+def test_control_commands_over_the_socket_do_not_expose_job_or_node(
+    station, sock, tmp_path, monkeypatch, capsys
+):
+    start, site, *_ = station
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    daemon = start(sites={"test": queue.site(site)}, socket=sock)
+    daemon.handler.submit(TINY | {"request": "r1", "node": "node2"})
+    daemon.round()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with serving(daemon):
+        assert cli(sock, "pause") == 0 and site_row(daemon)["paused"]
+        assert cli(sock, "resume") == 0 and not site_row(daemon)["paused"]
+        assert cli(sock, "abort", "--timeout", -1) == 1
+        assert not site_row(daemon)["paused"]
+        assert cli(sock, "abort", "--timeout", 0) == client.WAITING
+        assert daemon.store.aborting() == {"test": 1}
+        out = capsys.readouterr()
+        assert "Stop confirmation pending" in out.err
+        assert "node2" not in out.out and "300" not in out.out
+        assert "paused globally" in out.out
+        daemon.round()
+        daemon.round()
+        assert cli(sock, "abort") == 0
+        assert task(daemon)["status"] == "ABORTED"
+        assert cli(sock, "wait", "r1", "--timeout", 0) == client.WAITING
+        assert cli(sock, "resume") == 0
+        assert task(daemon)["status"] == "PENDING"
+    with pytest.raises(ValueError, match="no longer reroutes"):
+        daemon.answer(dict(op="abort", site="test", to="host"))
+    assert not site_row(daemon)["paused"]
+
+
+def test_client_waits_for_confirmation_from_the_running_daemon(
+    station, sock, tmp_path, monkeypatch
+):
+    start, site, *_ = station
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    daemon = start(sites={"test": queue.site(site)}, socket=sock)
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    with operating(daemon):
+        assert cli(sock, "abort", "--timeout", 15) == 0
+        assert task(daemon)["status"] == "ABORTED"
+        assert queue.calls("scancel") == ["300"]
+    snapshot = read_snapshot(daemon.paths.database, tmp_path / "daemon.json")
+    assert snapshot["summary"]["dispatch_paused"]
+    assert [s["alias"] for s in snapshot["sites"]] == ["test"]
+    assert snapshot["sites"][0]["paused"]
+    assert snapshot["queue_b"][0]["status"] == "ABORTED"
+    assert "非正常中止" in snapshot["queue_b"][0]["wait_reason"]
+
+
+@pytest.mark.parametrize("when", ["before", "during", "after"])
+@pytest.mark.parametrize("whole", [True, False])
+def test_resume_respects_explicit_cancellations(
+    station, tmp_path, monkeypatch, when, whole
+):
+    start, site, *_ = station
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    daemon = start(sites={"test": queue.site(site)})
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+
+    def cancel():
+        if whole:
+            daemon.handler.cancel("r1")
+        else:
+            daemon.handler.cancel("r1", "gemm", task(daemon)["attempt"])
+
+    if when == "before":
+        cancel()
+    daemon.handler.abort()
+    if when == "during":
+        cancel()
+    daemon.round()
+    daemon.round()
+    if when == "after":
+        cancel()
+    daemon.handler.resume()
+    daemon.round()
+    assert task(daemon)["status"] == ("CANCELLED" if whole else "NEEDS_ATTENTION")
+    assert queue.calls("scancel") == ["300"] and len(queue.calls("sbatch")) == 1
+
+
+def test_site_resume_cannot_bypass_global_pause_and_global_resume_keeps_site_pause(
     station, tmp_path, monkeypatch
 ):
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)
     site = queue.site(site)
-    daemon = start(sites={"test": site})
-    daemon.handler.submit(TINY | {"request": "r1"})
-    daemon.round()
-    attempt = task(daemon)["attempt"]
-    daemon.handler.abort("test")
-    for _ in range(3):
-        daemon.round()
-    assert task(daemon)["status"] == "PENDING"
-    # The cancellation names the attempt. The task it stopped must not start again.
-    daemon.handler.cancel("r1", "gemm", attempt)
-    daemon.handler.resume("test")
-    for _ in range(3):
-        daemon.round()
-    stopped = task(daemon)
-    assert (stopped["status"], stopped["attempts"]) == ("NEEDS_ATTENTION", 1)
-    assert len(queue.calls("sbatch")) == 1
-
-
-def test_abort_moves_a_queued_task_that_changes_under_it(station, tmp_path):
-    from simopus_collection_daemon.store import Conflict
-
-    start, site, *_ = station
     host = second_site(site, tmp_path)
     daemon = start(sites={"test": site, "host": host})
-    daemon.handler.pause("test")
     daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.handler.submit(TINY | {"request": "r2", "site": "host"})
     daemon.round()
-    save, lost = daemon.store.save_task, []
-
-    def once(found):
-        if not lost:
-            lost.append(found["id"])
-            raise Conflict("tasks changed")
-        return save(found)
-
-    daemon.store.save_task = once
-    answer = daemon.handler.abort("test", "host")
-    daemon.store.save_task = save
-    assert lost and answer["moved"] == [dict(request="r1", task="gemm")]
+    daemon.handler.abort()
     daemon.round()
-    assert (task(daemon)["status"], task(daemon)["site"]) == ("QUEUED", "host")
-
-
-# -- the socket and the client ---------------------------------------------
-
-
-def test_site_operations_answer_on_the_socket_as_they_do_for_an_operator(station):
-    start, *_ = station
-    daemon = start()
-    daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
-    for op, fields in (
-        ("pause", dict(site="test")),
-        ("sites", {}),
-        ("abort", dict(site="test")),
-        ("resume", dict(site="test")),
-    ):
-        answer, path = daemon.answer(dict(op=op, **fields))
-        assert path is None and [r["site"] for r in answer["sites"]] == ["test"]
-        shown = dict(answer)
-        workflow_reply(shown)
-        # Aliases, counts and public identifiers. Nothing a workflow must not see.
-        assert shown == answer
+    daemon.handler.pause("host")
+    daemon.handler.resume("test")
     with pytest.raises(ValueError, match="unknown site"):
-        daemon.answer(dict(op="pause"))
+        daemon.handler.resume("*")
+    assert task(daemon)["status"] == "ABORTED"
+    daemon.handler.resume()
+    daemon.round()
+    assert task(daemon)["status"] == "QUEUED"
+    assert task(daemon, "r2")["status"] == "ABORTED"
+    daemon.handler.resume("host")
+    daemon.round()
+    assert task(daemon, "r2")["status"] == "QUEUED"
+    assert len(queue.calls("sbatch")) == 4
 
 
-def test_client_shows_the_sites_and_what_an_abort_did(station, tmp_path, monkeypatch):
-    start, site, *_ = station
+def test_resume_finishes_the_original_request_without_repeating_accepted_work(
+    station, sock, tmp_path, monkeypatch
+):
+    start, site, rev, _ = station
+    add_parts(site, rev, "second")
     queue = Slurm(tmp_path / "slurm", monkeypatch)
     site = queue.site(site)
-    daemon = start(sites={"test": dict(site, max_in_flight=2)})
+    daemon = start(sites={"test": site}, socket=sock)
+    daemon.handler.submit(TINY | {"request": "r1", "node": "node2", "retries": 0})
+    daemon.round()
+    first, second = daemon.handler.status("r1")["tasks"]
+    Site(site).work(first["attempt"])
+    queue.set(301, "RUNNING")
+    daemon.round()
+    accepted = daemon.paths.task("r1", first["task"]).read_bytes()
+    daemon.handler.abort()
+    daemon.round()
+    snapshot = read_snapshot(daemon.paths.database, tmp_path / "daemon.json")
+    assert snapshot["summary"]["running_gpus"] == second["gpus"]
+    assert snapshot["summary"]["queue_b_by_status"] == {"ABORTING": 1, "ACCEPTED": 1}
+    assert sum(n["running_tasks"] for n in snapshot["sites"][0]["nodes"]) == 1
+    daemon.round()
+    assert daemon.handler.status("r1")["counts"] == {"ABORTED": 1, "ACCEPTED": 1}
+    assert daemon.handler.failures()["failures"][0]["action"] == "resume"
+    daemon.store.close()
+    daemon = start(sites={"test": site}, socket=sock)
+    with serving(daemon):
+        assert cli(sock, "wait", "r1", "--timeout", 0) == client.WAITING
+        assert cli(sock, "resume") == 0
+        daemon.round()
+        restarted = task(daemon, name="second")
+        assert (restarted["attempts"], restarted["remaining"], restarted["node"]) == (
+            2,
+            0,
+            "node2",
+        )
+        assert restarted["attempt"] != second["attempt"]
+        Site(site).work(restarted["attempt"])
+        daemon.round()
+        assert cli(sock, "wait", "r1", "--timeout", 0) == client.READY
+        out = tmp_path / "out"
+        client.fetch(sock, "r1", out)
+        assert cli(sock, "confirm", "r1", "--artifact", "offline") == 0
+    assert queue.calls("scancel") == ["301"] and len(queue.calls("sbatch")) == 3
+    assert (out / "tasks/gemm.sqlite").read_bytes() == accepted
+    manifest = json.loads((out / "manifest.json").read_bytes())
+    assert [item["attempt"] for item in manifest["tasks"]] == [
+        first["attempt"],
+        restarted["attempt"],
+    ]
+    assert daemon.handler.status("r1")["status"] == "DELIVERED"
+
+
+def test_abort_waits_for_a_valid_cancellation_receipt(station, tmp_path, monkeypatch):
+    start, site, *_ = station
+    queue = Slurm(tmp_path / "slurm", monkeypatch)
+    daemon = start(sites={"test": queue.site(site)})
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
-    attempt = task(daemon)["attempt"]
-    table = client.site_table(daemon.handler.site_list()).splitlines()
-    assert table[0].split() == ["Site", "State", "In", "flight", "Limit", "Queued"]
-    assert table[1].split() == ["test", "active", "1", "2", "0"]
-    answer = daemon.handler.abort("test")
-    shown = client.aborted(answer)
-    assert shown.startswith("Site test is paused.")
-    assert f"Attempt {attempt} of task gemm of r1 is being stopped" in shown
-    assert "queued again for site test" in shown
-    assert client.site_table(answer).splitlines()[1].split()[1] == "paused"
-    for _ in range(3):
+    queue.hold("scancel.hold")
+    daemon.handler.abort()
+
+    def broken(client, action, payload, reply):
+        return {"state": "UNKNOWN"} if action == "cancel" else reply
+
+    with site_calls(monkeypatch, answer=broken):
         daemon.round()
-    assert "held no unfinished attempt" in client.aborted(daemon.handler.abort("test"))
-    summary = client.summary(daemon.handler.status("r1"))
-    assert "Paused sites   test" in summary.splitlines()
+    assert task(daemon)["status"] == "ABORTING" and not task_flags(daemon).get(
+        "cancel_sent"
+    )
+    queue.hold("scancel.hold", False)
+    daemon.round()
+    daemon.round()
+    assert queue.calls("scancel") == ["300", "300"]
+    assert task(daemon)["status"] == "ABORTED"

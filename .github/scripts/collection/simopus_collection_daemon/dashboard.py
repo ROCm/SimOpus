@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from . import config
 from .state import alerting
-from .store import IN_FLIGHT, read_only, read_queues
+from .store import ALL_SITES, IN_FLIGHT, paused_since, read_only, read_queues
 
 log = logging.getLogger("simopus_collection_daemon.dashboard")
 
@@ -33,6 +33,8 @@ ACTIVE_REQUEST_STATES = frozenset(
 STAGE_ORDER = {
     "RUNNING": 0,
     "SLURM_QUEUED": 1,
+    "ABORTING": 1,
+    "ABORTED": 6,
     "SITE_WAITING": 2,
     "DISPATCHING": 3,
     "NOT_SUBMITTED": 4,
@@ -152,7 +154,9 @@ def _classify_task(
 
     if status == "PENDING":
         submission_stage = "NOT_SUBMITTED"
-        if target_site in paused_sites:
+        if ALL_SITES in paused_sites:
+            wait_reason = "队列 B 已全局暂停派发，等待恢复"
+        elif target_site in paused_sites:
             wait_reason = f"站点 {target_site} 已暂停 (自 {_format_bjt(paused_sites[target_site])} 北京时间)"
         elif (
             isinstance(site_entry.get("max_in_flight"), int)
@@ -232,6 +236,16 @@ def _classify_task(
         wait_reason = (last["error"] if last and last.get("error") else "") or (
             request.get("detail") or f"状态 {status}，需要人工排查"
         )
+    elif status in ("ABORTING", "ABORTED"):
+        submitted_to_site = bool(
+            last and (flags.get("sent") or flags.get("claimed") or job_id)
+        )
+        submission_stage = status
+        wait_reason = (
+            "正在中止，等待站点确认任务已停止"
+            if status == "ABORTING"
+            else "非正常中止，恢复派发后自动重新排队"
+        )
     elif status == "CANCELLED":
         submitted_to_site = bool(
             last and (flags.get("sent") or flags.get("claimed") or job_id)
@@ -272,7 +286,12 @@ def _classify_task(
         "request_id": request["id"],
         "request_input": request_input,
         "request_status": request["status"],
-        "is_active": request["status"] in ACTIVE_REQUEST_STATES or status in IN_FLIGHT,
+        "is_active": request["status"] in ACTIVE_REQUEST_STATES
+        or status in IN_FLIGHT
+        or status == "ABORTING",
+        "allocation_status": last["status"]
+        if last and status == "ABORTING"
+        else status,
         "request_workflow": origin.get("workflow"),
         "name": task["name"],
         "position": task["position"],
@@ -316,7 +335,9 @@ def _request_wait_reason(request: dict, task_rows: list[dict]) -> str:
     if status == "DELIVERED":
         return "已交付"
     if status == "CANCELLED":
-        withdrawing = sum(t["status"] in IN_FLIGHT for t in task_rows)
+        withdrawing = sum(
+            t["status"] in IN_FLIGHT or t["status"] == "ABORTING" for t in task_rows
+        )
         if withdrawing:
             return f"已请求取消，等待站点确认 {withdrawing} 个任务已停止"
         return request["detail"] or "已取消"
@@ -326,7 +347,7 @@ def _request_wait_reason(request: dict, task_rows: list[dict]) -> str:
         bad = [
             t
             for t in task_rows
-            if t["status"] in ("NEEDS_ATTENTION", "UNKNOWN", "FAILED")
+            if t["status"] in ("NEEDS_ATTENTION", "UNKNOWN", "FAILED", "ABORTED")
         ]
         if bad:
             return (
@@ -336,6 +357,10 @@ def _request_wait_reason(request: dict, task_rows: list[dict]) -> str:
     # ACTIVE
     counts = Counter(t["status"] for t in task_rows)
     parts = []
+    if counts["ABORTING"]:
+        parts.append(f"{counts['ABORTING']} 等待站点确认中止")
+    if counts["ABORTED"]:
+        parts.append(f"{counts['ABORTED']} 非正常中止，等待恢复派发")
     if counts["RUNNING"]:
         parts.append(f"{counts['RUNNING']} 运行中")
     if counts["QUEUED"]:
@@ -381,7 +406,11 @@ def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
         }
     )
     queued_by_site: Counter[str] = Counter()
-    observed_sites = set(sites_cfg) | set(paused_sites) | {s for s, _ in excluded_nodes}
+    observed_sites = (
+        set(sites_cfg)
+        | (set(paused_sites) - {ALL_SITES})
+        | {s for s, _ in excluded_nodes}
+    )
 
     req_admission_order = {r["id"]: idx for idx, r in enumerate(reversed(req_rows))}
 
@@ -417,10 +446,14 @@ def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
                     queued_by_site[t_item["target_site"]] += 1
                 if t_item["node"]:
                     key = (t_item["target_site"], t_item["node"])
-                    if t_item["status"] == "RUNNING":
+                    if t_item["allocation_status"] == "RUNNING":
                         node_usage[key]["running_tasks"] += 1
                         node_usage[key]["running_gpus"] += t_item["gpus"]
-                    elif t_item["status"] in ("QUEUED", "WAITING_FOR_SLOT", "INTENT"):
+                    elif t_item["allocation_status"] in (
+                        "QUEUED",
+                        "WAITING_FOR_SLOT",
+                        "INTENT",
+                    ):
                         node_usage[key]["queued_tasks"] += 1
                         node_usage[key]["queued_gpus"] += t_item["gpus"]
             queue_b_all.append(t_item)
@@ -520,8 +553,8 @@ def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
                 "gpu_count": entry.get("gpu_count"),
                 "isolated": entry.get("isolated"),
                 "features": entry.get("features", []),
-                "paused": alias in paused_sites,
-                "paused_since": paused_sites.get(alias),
+                "paused": paused_since(paused_sites, alias) is not None,
+                "paused_since": paused_since(paused_sites, alias),
                 "in_flight": in_flight_by_site[alias],
                 "max_in_flight": entry.get("max_in_flight"),
                 "queued": queued_by_site[alias],
@@ -546,18 +579,20 @@ def read_snapshot(db_path: Path, config_path: Path | None = None) -> dict:
             "mode": "read-only",
         },
         "summary": {
+            "dispatch_paused": ALL_SITES in paused_sites,
             "queue_a_total": len(requests_out),
             "queue_a_active": sum(1 for r in requests_out if r["is_active"]),
             "queue_a_by_status": dict(req_counts),
             "queue_b_active_total": len(active_tasks),
             "queue_b_by_status": dict(task_counts),
             "running_gpus": sum(
-                t["gpus"] for t in active_tasks if t["status"] == "RUNNING"
+                t["gpus"] for t in active_tasks if t["allocation_status"] == "RUNNING"
             ),
             "queued_gpus": sum(
                 t["gpus"]
                 for t in active_tasks
-                if t["status"] in ("PENDING", "INTENT", "WAITING_FOR_SLOT", "QUEUED")
+                if t["allocation_status"]
+                in ("PENDING", "INTENT", "WAITING_FOR_SLOT", "QUEUED")
             ),
         },
         "sites": sites_out,
@@ -705,7 +740,7 @@ button.active { background: rgba(88,166,255,0.16); border-color: var(--accent); 
 .st-ACTIVE { background: rgba(57,197,207,0.14); color: var(--cyan); border: 1px solid rgba(57,197,207,0.35); }
 .st-AGGREGATING, .st-STAGED, .st-SEALED { background: rgba(163,113,247,0.16); color: var(--purple); border: 1px solid rgba(163,113,247,0.4); }
 .st-ACCEPTED, .st-READY, .st-DELIVERED { background: rgba(63,185,80,0.10); color: #7ee787; border: 1px solid rgba(63,185,80,0.25); }
-.st-NEEDS_ATTENTION, .st-FAILED, .st-UNKNOWN { background: rgba(248,81,73,0.16); color: var(--red); border: 1px solid rgba(248,81,73,0.45); }
+.st-NEEDS_ATTENTION, .st-FAILED, .st-UNKNOWN, .st-ABORTED, .st-ABORTING { background: rgba(248,81,73,0.16); color: var(--red); border: 1px solid rgba(248,81,73,0.45); }
 .st-CANCELLED { background: rgba(139,148,158,0.14); color: var(--muted); border: 1px solid rgba(139,148,158,0.3); }
 .gpu-badge {
   display: inline-block;
@@ -784,6 +819,7 @@ tr:hover td { background: rgba(88,166,255,0.04); }
         <option value="all">全部历史记录</option>
         <option value="NEEDS_ATTENTION">仅看 NEEDS_ATTENTION</option>
         <option value="DELIVERED">仅看 DELIVERED / READY</option>
+        <option value="ABORTED">中止中 / 非正常中止</option>
         <option value="CANCELLED">仅看 CANCELLED</option>
       </select>
       <select id="site-filter"><option value="all">全部站点</option></select>
@@ -866,8 +902,8 @@ function renderKPIs(data) {
     { label: 'Queue A 活跃工作流', value: s.queue_a_active, sub: `总计 ${s.queue_a_total} 条提交` },
     { label: 'Queue B 运行中', value: qb.RUNNING || 0, sub: `占用 ${s.running_gpus} GPUs` },
     { label: 'Slurm 排队中', value: qb.QUEUED || 0, sub: `等槽位: ${qb.WAITING_FOR_SLOT || 0}` },
-    { label: 'Queue B 未提交待调度', value: (qb.PENDING || 0) + (qb.INTENT || 0), sub: `排队总需求 ${s.queued_gpus} GPUs` },
-    { label: '异常 / 需关注', value: (qb.NEEDS_ATTENTION || 0) + (qb.UNKNOWN || 0) + (s.queue_a_by_status.NEEDS_ATTENTION || 0), sub: `活跃 Queue B 共 ${s.queue_b_active_total} 任务` },
+    { label: s.dispatch_paused ? 'Queue B 已暂停派发' : 'Queue B 未提交待调度', value: (qb.PENDING || 0) + (qb.INTENT || 0), sub: `排队总需求 ${s.queued_gpus} GPUs` },
+    { label: '异常 / 需关注', value: (qb.NEEDS_ATTENTION || 0) + (qb.ABORTED || 0) + (qb.UNKNOWN || 0) + (s.queue_a_by_status.NEEDS_ATTENTION || 0), sub: `活跃 Queue B 共 ${s.queue_b_active_total} 任务` },
   ];
   document.getElementById('kpi-grid').innerHTML = kpis.map(k => `
     <div class="kpi">
@@ -963,6 +999,7 @@ function renderTree(data, statusFilter, siteFilter, q) {
     if (statusFilter === 'active' && !r.is_active) return false;
     if (statusFilter === 'NEEDS_ATTENTION' && r.status !== 'NEEDS_ATTENTION') return false;
     if (statusFilter === 'DELIVERED' && !['DELIVERED', 'READY'].includes(r.status)) return false;
+    if (statusFilter === 'ABORTED' && !r.tasks.some(t => ['ABORTING','ABORTED'].includes(t.status))) return false;
     if (statusFilter === 'CANCELLED' && r.status !== 'CANCELLED') return false;
     if (siteFilter !== 'all' && r.site !== siteFilter && !r.tasks.some(t => t.target_site === siteFilter)) return false;
     const hay = [
@@ -1038,8 +1075,9 @@ function renderTree(data, statusFilter, siteFilter, q) {
 function renderFlat(data, statusFilter, siteFilter, q) {
   const tasks = data.queue_b.filter(t => {
     if (statusFilter === 'active' && !t.is_active) return false;
-    if (statusFilter === 'NEEDS_ATTENTION' && !['NEEDS_ATTENTION','UNKNOWN','FAILED'].includes(t.status)) return false;
+    if (statusFilter === 'NEEDS_ATTENTION' && !['NEEDS_ATTENTION','UNKNOWN','FAILED','ABORTED'].includes(t.status)) return false;
     if (statusFilter === 'DELIVERED' && !['DELIVERED', 'READY'].includes(t.request_status)) return false;
+    if (statusFilter === 'ABORTED' && !['ABORTING','ABORTED'].includes(t.status)) return false;
     if (statusFilter === 'CANCELLED' && t.status !== 'CANCELLED') return false;
     if (siteFilter !== 'all' && t.target_site !== siteFilter) return false;
     const hay = [t.request_id, t.request_input, t.name, t.target_site, t.node, ...t.queue_nodes, t.job_id, t.status, t.wait_reason, t.error].join(' ');

@@ -1,0 +1,16 @@
+name: collection-daemon-pause
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pause:
+    runs-on: [collect-control]
+    timeout-minutes: 10
+    steps:
+      - name: Pause Queue B dispatch and finish submitted jobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          simopus-collection-daemon pause

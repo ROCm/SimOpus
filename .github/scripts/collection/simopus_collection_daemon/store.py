@@ -95,6 +95,14 @@ DERIVED = ("ACTIVE", "AGGREGATING", "NEEDS_ATTENTION")
 IN_FLIGHT = ("INTENT", "WAITING_FOR_SLOT", "QUEUED", "RUNNING", "UNKNOWN", "STAGED")
 OPEN = (*IN_FLIGHT, "SEALED")
 ALERT_AFTER = 3
+# A site alias cannot contain '*'. A single row also covers sites added later.
+ALL_SITES = "*"
+
+
+def paused_since(paused, site):
+    """An independent site pause survives a global resume."""
+    return paused.get(ALL_SITES) or paused.get(site)
+
 
 REQUEST = (
     ("request_id", "id", False),
@@ -433,7 +441,9 @@ class SchedulerStore:
         or the decision was made before the site was paused.
         """
         site = intent["site"]
-        if db.execute("SELECT 1 FROM paused_sites WHERE site=?", (site,)).fetchone():
+        if db.execute(
+            "SELECT 1 FROM paused_sites WHERE site IN (?,?)", (ALL_SITES, site)
+        ).fetchone():
             raise Conflict(f"site {site} is paused")
         if placement_excluded(
             intent, db.execute("SELECT site,node FROM excluded_nodes")
@@ -504,6 +514,13 @@ class SchedulerStore:
                     raise Conflict(f"requests {request['id']} changed")
             self.update(db, "attempts", attempt)
             if task is not None:
+                if task["status"] == "ABORTED":
+                    # A resume and this confirmation serialize here. Whichever
+                    # commits second releases the task, never the old attempt.
+                    if attempt["flags"].get("cancel_only"):
+                        task = dict(task, status="NEEDS_ATTENTION")
+                    elif not paused_since(self.paused_sites(), attempt["site"]):
+                        task = dict(task, status="PENDING")
                 self.update(db, "tasks", task)
                 self.refresh(db, task["request"])
             return self.one("attempts", attempt["id"])
@@ -554,7 +571,7 @@ class SchedulerStore:
             self.update(db, "requests", dict(request, status="CANCELLED"))
             db.execute(
                 "UPDATE tasks SET status='CANCELLED',version=version+1,updated=? "
-                "WHERE request_id=? AND status IN ('PENDING','NEEDS_ATTENTION')",
+                "WHERE request_id=? AND status IN ('PENDING','NEEDS_ATTENTION','ABORTED')",
                 (now(), request_id),
             )
             return self.one("requests", request_id)
@@ -580,17 +597,69 @@ class SchedulerStore:
                         (site, node),
                     )
 
-    def pause_site(self, site):
-        """Stop giving a site new work. Pausing a paused site changes nothing."""
+    def pause_site(self, site=None, *, abort=False):
+        """Close dispatch and, for abort, record every stop in the same commit.
+
+        Keep the native attempt state for reconciliation. Queue B shows ABORTING
+        until a site confirms the outcome, even if dispatch resumes meanwhile.
+        """
         with self.write() as db:
             db.execute(
                 "INSERT OR IGNORE INTO paused_sites (site,since) VALUES (?,?)",
-                (name(site), now()),
+                (ALL_SITES if site is None else name(site), now()),
+            )
+            if not abort:
+                return
+            for attempt in self.open_attempts():
+                if site is not None and attempt["site"] != site:
+                    continue
+                if attempt["status"] in ("STAGED", "SEALED"):
+                    continue
+                flags = attempt["flags"]
+                if not (
+                    flags.get("sent")
+                    or flags.get("claimed")
+                    or attempt["job"]
+                    or attempt["status"] == "WAITING_FOR_SLOT"
+                ):
+                    # A local intent has never reached a node. It stays pending.
+                    continue
+                task = self.get_task(attempt["task"])
+                if task["status"] == "ABORTING":
+                    continue
+                if flags.get("cancel_requested") and not task["reroute"]:
+                    # An individual cancellation must survive a later resume.
+                    flags["cancel_only"] = True
+                flags["cancel_requested"] = True
+                self.update(db, "attempts", attempt)
+                self.update(db, "tasks", dict(task, status="ABORTING", reroute=None))
+
+    def resume_site(self, site=None):
+        """Release confirmed aborts without reviving cancelled or finished work."""
+        with self.write() as db:
+            db.execute(
+                "DELETE FROM paused_sites WHERE site=?",
+                (ALL_SITES if site is None else name(site),),
             )
 
-    def resume_site(self, site):
-        with self.write() as db:
-            db.execute("DELETE FROM paused_sites WHERE site=?", (site,))
+            paused = self.paused_sites()
+            for task in self.select("tasks", "WHERE status='ABORTED'"):
+                target = self.latest_attempt(task["id"])["site"]
+                if site is not None and target != site:
+                    continue
+                if not paused_since(paused, target):
+                    self.update(db, "tasks", dict(task, status="PENDING"))
+                    self.refresh(db, task["request"])
+
+    def aborting(self):
+        """Include sites removed from the configuration while a stop is pending."""
+        return dict(
+            self.connection().execute(
+                "SELECT a.site, count(*) FROM tasks t JOIN attempts a USING (task_id) "
+                "WHERE t.status='ABORTING' AND a.rowid=(SELECT max(rowid) FROM attempts "
+                "WHERE task_id=t.task_id) GROUP BY a.site"
+            )
+        )
 
     def paused_sites(self):
         """Each paused site and when it was paused. A restart keeps them paused."""

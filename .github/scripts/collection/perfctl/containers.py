@@ -3,15 +3,14 @@
 import os
 import re
 import selectors
-import signal
 import subprocess
 import time
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 
 from .build import IMAGE
-from .common import require
+from .common import require, stop_process
 from .models import check_mounts
 
 
@@ -165,23 +164,6 @@ def sandbox(settings, role):
     ]
     with managed(cmd):
         subprocess.run(cmd, check=True, timeout=timeout - 35)
-
-
-def stop_process(proc, *, group=False):
-    """Give the sandbox time to remove its container before forcing the group down."""
-    if proc.poll() is not None:
-        return
-    with suppress(ProcessLookupError):
-        if group:
-            os.killpg(proc.pid, signal.SIGTERM)
-        else:
-            proc.terminate()
-    try:
-        proc.wait(timeout=1 if group else 35)
-    except subprocess.TimeoutExpired:
-        with suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
 
 
 def bounded_run(cmd, *, timeout, tail_size, reply=None, limit=0, **options):

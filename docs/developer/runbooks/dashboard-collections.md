@@ -18,6 +18,13 @@ from **Artifacts** on the **Collect Dashboard** run page. It contains the
 combined `perfdb.sqlite` and a `manifest.json` mapping each original run ID
 to its ID in the combined file. The original artifacts stay on the same page.
 
+The three [daemon controls](../../../.github/scripts/collection/README.md#sites)
+apply to every collection using the same daemon. `collection-daemon-pause`
+holds dispatch while submitted jobs finish. `collection-daemon-abort` also
+stops submitted jobs. `collection-daemon-resume` restarts dispatch and
+automatically requeues aborted tasks. Cancelling a GitHub Actions run alone
+leaves the daemon's work in place.
+
 The Flash jobs in that directory specify their own grids. TP2 requests 436 prefill
 and 235 decode points, TP4 requests 406 prefill and 192 decode points, and
 `server_prompt` requests 64 points on each of the two prompt paths. The table

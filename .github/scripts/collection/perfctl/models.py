@@ -10,10 +10,19 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
-from .common import encode, open_regular, publish, read, require, stream_digest
+from .common import (
+    encode,
+    open_regular,
+    publish,
+    read,
+    require,
+    stop_process,
+    stream_digest,
+)
 
 
 def fingerprint(value):
@@ -454,7 +463,23 @@ except Exception as error:
 """
 
 
-def site_snapshot(policy, model, cache, relative, *, probe=False):
+def checkpoint_client(cmd, cancel, **options):
+    """A direct worker can be stopped while its site client downloads weights."""
+    if cancel is None:
+        return subprocess.run(cmd, **options).returncode
+    require(not cancel.exists(), "cancelled before measurement")
+    with subprocess.Popen(cmd, start_new_session=True, **options) as proc:
+        try:
+            while True:
+                try:
+                    return proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    require(not cancel.exists(), "cancelled before measurement")
+        finally:
+            stop_process(proc, group=True)
+
+
+def site_snapshot(policy, model, cache, relative, *, probe=False, cancel=None):
     """Return False only for a cache miss during a read-only probe."""
     target = cache / relative
     require(
@@ -462,7 +487,7 @@ def site_snapshot(policy, model, cache, relative, *, probe=False):
         "snapshot directory links outside its cache location",
     )
     try:
-        result = subprocess.run(
+        code = checkpoint_client(
             [
                 policy["python"],
                 "-IB",
@@ -472,6 +497,7 @@ def site_snapshot(policy, model, cache, relative, *, probe=False):
                 model,
                 str(target),
             ],
+            cancel,
             cwd="/",
             env=client_environment(),
             stdin=subprocess.DEVNULL,
@@ -480,15 +506,13 @@ def site_snapshot(policy, model, cache, relative, *, probe=False):
         )
     except OSError:
         raise ValueError("site checkpoint client unavailable") from None
-    if probe and result.returncode == 3:
+    if probe and code == 3:
         return False
-    detail = {4: " (cache permissions)", 5: " (cache space or quota)"}.get(
-        result.returncode, ""
-    )
-    if result.returncode in (101, 103, 104, 129):
-        detail = f" (Hub HTTP {result.returncode + 300})"
+    detail = {4: " (cache permissions)", 5: " (cache space or quota)"}.get(code, "")
+    if code in (101, 103, 104, 129):
+        detail = f" (Hub HTTP {code + 300})"
     require(
-        result.returncode == 0,
+        code == 0,
         f"cannot prepare approved checkpoint for {model}{detail}",
     )
     return True
@@ -544,7 +568,7 @@ def repository_mounts(meta, replacements):
     return mounts
 
 
-def prepare_weights(meta, spec, policy):
+def prepare_weights(meta, spec, policy, cancel=None):
     """Fill only approved node-local snapshots, outside the offline measurement.
 
     The isolated site interpreter imports the reviewed Collector installation.
@@ -575,9 +599,9 @@ def prepare_weights(meta, spec, policy):
         if private is None or (
             writable_cache(cache, relative) and not (private / relative).is_dir()
         ):
-            site_snapshot(policy, model, cache, relative)
+            site_snapshot(policy, model, cache, relative, cancel=cancel)
             continue
-        if site_snapshot(policy, model, cache, relative, probe=True):
+        if site_snapshot(policy, model, cache, relative, probe=True, cancel=cancel):
             continue
         try:
             private.mkdir(mode=0o700, exist_ok=True)
@@ -592,8 +616,17 @@ def prepare_weights(meta, spec, policy):
             # Concurrent shards share the download. Recheck after taking the lock.
             repo = relative.parts[0]
             with (private / (repo + ".lock")).open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                site_snapshot(policy, model, private, relative)
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        require(
+                            cancel is None or not cancel.exists(),
+                            "cancelled before measurement",
+                        )
+                        time.sleep(1)
+                site_snapshot(policy, model, private, relative, cancel=cancel)
         except OSError:
             raise ValueError("private model cache unavailable") from None
         replacements[root / repo] = private / repo

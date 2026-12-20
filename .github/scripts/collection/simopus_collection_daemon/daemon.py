@@ -137,10 +137,15 @@ class Daemon:
 
     def round(self):
         """Plan, dispatch, reconcile, aggregate. Each step can be cut off anywhere."""
-        self.plan()
+        # Give outstanding stops a pass before starting another isolated build.
+        stopping = bool(self.store.aborting())
+        if not stopping:
+            self.plan()
         started = self.guarded(self.dispatcher.step) or []
         self.guarded(self.reconciler.step, started)
         self.guarded(self.aggregator.step)
+        if stopping:
+            self.plan()
 
     def due(self, key, period):
         now = time.monotonic()
@@ -225,7 +230,8 @@ class Daemon:
         if op == "resume":
             return handler.resume(message.get("site")), None
         if op == "abort":
-            return handler.abort(message.get("site"), message.get("to")), None
+            require(message.get("to") is None, "abort no longer reroutes tasks")
+            return handler.abort(message.get("site")), None
         raise ValueError("unknown operation")
 
     def serve(self):

@@ -63,7 +63,11 @@ def parameters(args):
 
 
 def parser():
-    top = argparse.ArgumentParser(prog="simopus-collection-daemon", allow_abbrev=False)
+    top = argparse.ArgumentParser(
+        prog="simopus-collection-daemon",
+        allow_abbrev=False,
+        epilog="For site commands, run simopus-collection-daemon site --help.",
+    )
     top.add_argument(
         "--socket",
         default=os.environ.get("SIMOPUS_COLLECTION_SOCKET"),
@@ -146,15 +150,24 @@ def parser():
         if action != "nodes":
             control.add_argument("nodes", nargs="+")
         control.add_argument("--json", action="store_true")
-    pause = sub.add_parser("pause", help="give a site no new work")
-    pause.add_argument("site")
-    resume = sub.add_parser("resume", help="give a paused site new work again")
-    resume.add_argument("site")
-    abort = sub.add_parser(
-        "abort", help="stop what a site holds and queue those tasks again"
-    )
-    abort.add_argument("site")
-    abort.add_argument("--to", help="site that takes the tasks that may run there")
+    for action, help_text in (
+        ("pause", "pause Queue B dispatch and finish submitted work"),
+        ("resume", "resume dispatch and requeue aborted tasks"),
+        ("abort", "pause dispatch and stop queued and running site jobs"),
+    ):
+        control = sub.add_parser(action, help=help_text)
+        control.add_argument(
+            "site",
+            nargs="?",
+            help="limit the operation to one site (default: all sites)",
+        )
+        if action == "abort":
+            control.add_argument(
+                "--timeout",
+                type=int,
+                default=480,
+                help="seconds to wait for confirmation (default: 480)",
+            )
     handed = sub.add_parser(
         "collector-run",
         help="collect what a `simopus collector --run` command asks for",
@@ -261,9 +274,7 @@ def run(args):
         print(client.site_table(ask(command, site=args["site"])))
         return 0
     if command == "abort":
-        answer = ask("abort", site=args["site"], to=args["to"])
-        print(client.aborted(answer) + "\n\n" + client.site_table(answer))
-        return 0
+        return client.abort(sock, args["site"], args["timeout"])
     if command == "status":
         answer = ask("status")
         if args["json"] or request is None:

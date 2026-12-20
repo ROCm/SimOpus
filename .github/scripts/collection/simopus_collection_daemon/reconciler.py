@@ -21,7 +21,7 @@ from .state import (
     matches,
     sealed_object,
 )
-from .store import Conflict, now, placement_excluded
+from .store import Conflict, now, paused_since, placement_excluded
 
 log = logging.getLogger("simopus_collection_daemon")
 SITE_ERRORS = (OSError, subprocess.SubprocessError)
@@ -48,6 +48,14 @@ def age(stamp):
         tzinfo=timezone.utc
     )
     return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+def following(task, attempt):
+    """Uncertain observations must not erase an outstanding abort."""
+    status = attempt["status"]
+    if task["status"] == "ABORTING" and status not in ("STAGED", "SEALED"):
+        return task
+    return dict(task, status=status)
 
 
 class Reconciler:
@@ -86,7 +94,11 @@ class Reconciler:
                 self.guarded(self.orphan, attempt)
                 continue
             # A new intent goes out at once. Routine checks follow the site's period.
-            if site not in due and attempt["status"] != "INTENT":
+            if (
+                site not in due
+                and attempt["status"] != "INTENT"
+                and not attempt["flags"].get("cancel_requested")
+            ):
                 continue
             if self.guarded(self.advance, attempt) is False:
                 down.add(site)
@@ -115,7 +127,7 @@ class Reconciler:
         return self.withdraw(request, task, attempt)
 
     def held(self, attempt):
-        return attempt["site"] in self.paused or placement_excluded(
+        return paused_since(self.paused, attempt["site"]) or placement_excluded(
             attempt["intent"], self.excluded
         )
 
@@ -123,7 +135,10 @@ class Reconciler:
         """Nothing new goes to a site for a cancelled request, a task that
         moves, or while the site is paused."""
         return bool(
-            request["status"] == "CANCELLED" or task["reroute"] or self.held(attempt)
+            request["status"] == "CANCELLED"
+            or task["status"] == "ABORTING"
+            or task["reroute"]
+            or self.held(attempt)
         )
 
     def commit(self, attempt, task, request, sending=False):
@@ -152,7 +167,7 @@ class Reconciler:
             "continue. Its receipts are the only evidence of this attempt.",
         )
         if before != (attempt["status"], attempt["error"], flags.get("checks")):
-            self.store.update_attempt(attempt, dict(task, status=attempt["status"]))
+            self.store.update_attempt(attempt, following(task, attempt))
         return True
 
     def advance(self, attempt):
@@ -169,7 +184,7 @@ class Reconciler:
             attempt = self.store.get_attempt(attempt["id"])
             task = self.store.get_task(attempt["task"])
             investigate(attempt, f"invalid site answer: {error}")
-            self.store.update_attempt(attempt, dict(task, status=attempt["status"]))
+            self.store.update_attempt(attempt, following(task, attempt))
             return True
 
     def submit(self, client, intent):
@@ -195,19 +210,19 @@ class Reconciler:
         attempt["flags"].pop("checks", None)
         if request["status"] == "CANCELLED":
             task = dict(task, status="CANCELLED")
+        elif task["status"] == "ABORTING":
+            attempt["status"] = "ABORTED"
+            task = dict(task, status="ABORTED")
         elif task["reroute"]:
             task = dict(
                 task, site=task["reroute"], node="", reroute=None, status="PENDING"
             )
-        elif attempt["flags"].get("cancel_requested") and not attempt["flags"].get(
-            "requeue"
-        ):
+        elif attempt["flags"].get("cancel_requested"):
             # An operator cancelled this attempt by itself. A person decides
             # what happens to the task next.
             task = dict(task, status="NEEDS_ATTENTION")
         else:
-            # Its site is paused, or an operator stopped the site's work. The
-            # task waits in the queue for the same site.
+            # An unsent intent waits in Queue B for dispatch to resume.
             task = dict(task, status="PENDING")
         self.store.update_attempt(attempt, task, request)
         return True
@@ -252,7 +267,11 @@ class Reconciler:
                             attempt["job"] = name(reply["job"])
                             attempt, task = self.commit(attempt, task, request)
                             flags = attempt["flags"]
-                        client.call("cancel", intent)
+                        response = client.call("cancel", intent)
+                        require(
+                            response["state"] == "CANCEL_REQUESTED",
+                            "unconfirmed cancellation",
+                        )
                         flags["cancel_sent"] = now()
                 if reply["state"] == "ABSENT":
                     # A previous dispatch with a receipt must never see an empty site.
@@ -265,9 +284,7 @@ class Reconciler:
                             attempt,
                             "site lost a previously observed claim, verify the durable mount",
                         )
-                        self.store.update_attempt(
-                            attempt, dict(task, status=attempt["status"])
-                        )
+                        self.store.update_attempt(attempt, following(task, attempt))
                         return True
                     stopped = cancelled or held or flags.get("cancel_requested")
                     if stopped or task["reroute"]:
@@ -325,7 +342,7 @@ class Reconciler:
             investigate(attempt, reply.get("reason", "awaiting site evidence"))
         else:
             clear_alert(attempt)
-        task = dict(task, status=attempt["status"])
+        task = following(task, attempt)
         if status == "FAILED":
             require(
                 reply.get("attempt", intent["attempt"]) == intent["attempt"],
@@ -338,12 +355,11 @@ class Reconciler:
             flags["retryable"] = bool(reply.get("retryable", True))
             if cancelled:
                 task["status"] = "CANCELLED"
+            elif task["status"] == "ABORTING":
+                attempt["status"] = task["status"] = "ABORTED"
             elif flags.get("cancel_requested"):
-                # A cancellation never spends the retry budget. It moves the
-                # task to its new site, queues it again after an operator
-                # stopped the site's work, or leaves it to the operator.
-                again = task["reroute"] or flags.get("requeue")
-                task["status"] = "PENDING" if again else "NEEDS_ATTENTION"
+                # Only an explicit move authorizes another placement.
+                task["status"] = "PENDING" if task["reroute"] else "NEEDS_ATTENTION"
             elif task["remaining"] and flags["retryable"]:
                 task["remaining"] -= 1
                 task["status"] = "PENDING"
@@ -363,6 +379,7 @@ class Reconciler:
         sent = sent if isinstance(sent, str) else attempt["created"] if sent else None
         if (
             cancelled
+            and task["status"] != "ABORTING"
             and status == "UNKNOWN"
             and reachable
             and sent is not None
