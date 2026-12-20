@@ -26,7 +26,7 @@ def allocation(lab, tmp_path, monkeypatch):
     intent = staged(lab)
     aid = intent["attempt"]
     Site(settings).submit(intent)
-    executable(tmp_path / "sacct", f'echo "41|collection-agent-{aid}|FAILED"')
+    executable(tmp_path / "sacct", f'echo "41|pc-{aid}|FAILED"')
     return intent, Site(settings), aid
 
 

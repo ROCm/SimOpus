@@ -305,9 +305,7 @@ def queue(lab, tmp_path, monkeypatch):
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     executable(tmp_path / "sbatch", f"echo sent >> {tmp_path}/sent\necho 77")
-    executable(
-        tmp_path / "sacct", f'echo "77|collection-agent-{intent["attempt"]}|PENDING"'
-    )
+    executable(tmp_path / "sacct", f'echo "77|pc-{intent["attempt"]}|PENDING"')
     executable(tmp_path / "squeue", "exit 0")
     return cfg, site, intent, archive
 

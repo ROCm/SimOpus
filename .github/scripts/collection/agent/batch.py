@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from shared.common import name, require
@@ -42,7 +43,7 @@ def matches(text, aid, job):
     rows = []
     for line in text.splitlines():
         fields = [v.strip() for v in line.split("|")]
-        if len(fields) != 3 or fields[1] != "collection-agent-" + aid:
+        if len(fields) != 3 or fields[1] != "pc-" + aid:
             continue
         found, _, status = fields
         if job and job != found:
@@ -54,11 +55,21 @@ def matches(text, aid, job):
 
 def accounting(intent, job):
     aid = intent["attempt"]
-    label = "pc-" + aid
-    query = ["-j", job] if job else []
-    query = query or ["--name", label, "--starttime", intent["submitted"]]
+    if job:
+        query = ["-j", job]
+    else:
+        # The intent records UTC without a suffix. sacct reads site-local time.
+        # The attempt name is unique, so start early to allow for clock skew.
+        submitted = datetime.fromisoformat(intent["submitted"]).replace(
+            tzinfo=timezone.utc
+        )
+        start = datetime.fromtimestamp((submitted - timedelta(minutes=5)).timestamp())
+        # Slurm cannot distinguish two occurrences of a repeated local hour.
+        overlap = start.replace(fold=1).timestamp() - start.replace(fold=0).timestamp()
+        start -= timedelta(seconds=overlap)
+        query = ["--name", "pc-" + aid, "--starttime", start.isoformat()]
     return matches(
-        native(["sacct", "-X", "-n", "-P", "-o", "JobIDRaw,Comment,State", *query]),
+        native(["sacct", "-X", "-n", "-P", "-o", "JobIDRaw,JobName,State", *query]),
         aid,
         job,
     )
@@ -104,7 +115,7 @@ def observe_batch(intent, job, *, controller=False):
         # with the same job ID is already active. A failed query proves nothing.
         try:
             queue = native(
-                ["squeue", "--noheader", "--name=pc-" + aid, "--format=%i|%k|%T"]
+                ["squeue", "--noheader", "--name=pc-" + aid, "--format=%i|%j|%T"]
             )
             # Do not filter out a second native ID for the same attempt.
             active = matches(queue, aid, None)

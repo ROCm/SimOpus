@@ -2,9 +2,11 @@
 
 import os
 import shutil
+import time
+from datetime import datetime, timezone
 
 import pytest
-from agent import worker
+from agent import batch, worker
 from agent.site import Site
 from conftest import container_site, executable, fake_runtime, staged
 from daemon import reconciler
@@ -47,16 +49,16 @@ def test_native_requeue_then_final_loss(slurm, terminal):
     gate, intent, bin = slurm
     aid = intent["attempt"]
     assert gate.observe(intent)["state"] == "UNKNOWN"
-    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|{terminal}"')
-    executable(bin / "squeue", f'echo "320|collection-agent-{aid}|REQUEUED"')
+    executable(bin / "sacct", f'echo "320|pc-{aid}|{terminal}"')
+    executable(bin / "squeue", f'echo "320|pc-{aid}|REQUEUED"')
     assert gate.observe(intent)["state"] == "QUEUED"
     folder = gate.folder(aid)
     assert not (folder / "failed.json").exists()
-    executable(bin / "squeue", f'echo "321|collection-agent-{aid}|RUNNING"')
+    executable(bin / "squeue", f'echo "321|pc-{aid}|RUNNING"')
     assert gate.observe(intent)["state"] == "UNKNOWN"
     executable(
         bin / "squeue",
-        f'echo "320|collection-agent-{aid}|REQUEUED"\necho "321|collection-agent-{aid}|RUNNING"',
+        f'echo "320|pc-{aid}|REQUEUED"\necho "321|pc-{aid}|RUNNING"',
     )
     assert gate.observe(intent)["state"] == "UNKNOWN"
     executable(bin / "squeue", "exit 2")
@@ -67,6 +69,60 @@ def test_native_requeue_then_final_loss(slurm, terminal):
     assert r["state"] == "FAILED"
     assert terminal in r["reason"]
     assert len((bin / "calls").read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("terminal", ["TIMEOUT", "CANCELLED"])
+@pytest.mark.parametrize(
+    "zone, submitted",
+    [
+        ("UTC+6", "2026-01-01T00:01:00"),
+        ("UTC-8", "2026-01-01T19:30:00"),
+        # First occurrence of the repeated hour at the end of daylight saving.
+        ("EST5EDT,M3.2.0,M11.1.0", "2026-11-01T05:30:00"),
+    ],
+)
+def test_slurm_recovers_by_name_in_local_time_without_stored_comments(
+    monkeypatch, zone, submitted, terminal
+):
+    aid = "b" * 32
+    intent = dict(attempt=aid, submitted=submitted)
+    instant = datetime.fromisoformat(submitted).replace(tzinfo=timezone.utc).timestamp()
+    row = dict(JobIDRaw="320", JobName="pc-" + aid, Comment="", State=terminal)
+
+    def native(args):
+        if args[0] == "squeue":
+            assert "--format=%i|%j|%T" in args
+            return ""
+        assert args[0] == "sacct"
+        if "-j" in args:
+            assert args[args.index("-j") + 1] == row["JobIDRaw"]
+        else:
+            assert args[args.index("--name") + 1] == row["JobName"]
+            start = datetime.strptime(
+                args[args.index("--starttime") + 1], "%Y-%m-%dT%H:%M:%S"
+            )
+            # Slurm sees a wall clock without a fold bit. Either interpretation
+            # must include a job that already finished at the time of recovery.
+            for fold in (0, 1):
+                local = start.replace(fold=fold).timestamp()
+                if local > instant:
+                    return ""
+                assert instant - local <= 2 * 3600
+        return "|".join(row[k] for k in args[args.index("-o") + 1].split(","))
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", zone)
+            time.tzset()
+            env.setattr(batch, "native", native)
+            for job in (None, "320"):
+                receipt = batch.observe_batch(intent, job)
+                assert receipt["state"] == "FAILED" and receipt["job"] == "320"
+                assert receipt["reason"] == "scheduler terminal " + terminal
+            row["JobName"] += "-other"
+            assert batch.observe_batch(intent, "320")["state"] == "UNKNOWN"
+    finally:
+        time.tzset()
 
 
 def test_unknown_claim_requires_explicit_evidence(lab):
@@ -121,7 +177,7 @@ def test_scheduler_cannot_overtake_an_active_transfer(slurm, lab):
     site = Site(lab[1])
     aid = intent["attempt"]
     folder = site.folder(aid)
-    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|PREEMPTED"')
+    executable(bin / "sacct", f'echo "320|pc-{aid}|PREEMPTED"')
     with (folder / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert gate.observe(intent)["state"] in (
@@ -139,7 +195,7 @@ def test_confirmed_expired_allocation_copy_is_a_storage_failure(slurm, lab):
     folder = site.folder(aid)
     (folder / "started").mkdir()
     publish(folder / "transfer", {"result": {"status": "collection_complete"}})
-    executable(bin / "sacct", f'echo "320|collection-agent-{aid}|COMPLETED"')
+    executable(bin / "sacct", f'echo "320|pc-{aid}|COMPLETED"')
     assert gate.observe(intent)["state"] == "STAGED"
     p = gate.recover(intent)
     assert p["state"] == "FAILED"
@@ -234,7 +290,7 @@ def test_daemon_ends_a_cancelled_job_that_only_the_controller_remembers(
     (queue.root / "queue").write_text("")
     daemon.round()
     attempt = task(daemon)["attempt"]
-    (queue.root / "queue").write_text(f"300|collection-agent-{attempt}|PENDING\n")
+    (queue.root / "queue").write_text(f"300|pc-{attempt}|PENDING\n")
     daemon.round()
     assert task(daemon)["status"] == "QUEUED"
     daemon.handler.cancel("r1")
@@ -262,7 +318,7 @@ def test_daemon_stops_asking_about_a_cancelled_job_nobody_can_describe(
     daemon.handler.submit(TINY | {"request": "r1"})
     daemon.round()
     attempt = task(daemon)["attempt"]
-    (queue.root / "queue").write_text(f"300|collection-agent-{attempt}|RUNNING\n")
+    (queue.root / "queue").write_text(f"300|pc-{attempt}|RUNNING\n")
     daemon.round()
     daemon.handler.cancel("r1")
     daemon.round()

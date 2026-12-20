@@ -252,7 +252,7 @@ def queue(lab, tmp_path, monkeypatch):
     site["overrides"] = POLICY
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     executable(tmp_path / "sbatch", f'echo "$*" >> {tmp_path}/calls\necho 320')
-    executable(tmp_path / "sacct", f'echo "320|collection-agent-{AID}|PENDING"')
+    executable(tmp_path / "sacct", f'echo "320|pc-{AID}|PENDING"')
     executable(tmp_path / "squeue", "exit 0")
     return cfg, site, tmp_path / "calls"
 
