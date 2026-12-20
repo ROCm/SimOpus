@@ -1,5 +1,7 @@
 # Collection daemon
 
+[简体中文](README.zh-CN.md)
+
 Run `collection-daemon` on the machine hosting the GitHub Actions runners.
 The runners share the daemon through a private Unix socket. It pins a SimOpus
 revision, prepares a bundle, schedules tasks and keeps each PerfDB until delivery.

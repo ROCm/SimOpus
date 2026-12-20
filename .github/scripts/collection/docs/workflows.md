@@ -34,7 +34,7 @@ jobs:
       config: .github/scripts/collection/jobs/gemm.yaml
 ```
 
-3. `config` 和 `plan` 二选一。`plan` 指向完整的 JSON 计划。两种路径都须指向当前提交内的文件。省略 `site` 时由 daemon 选站，也可以提供获准的站点别名。默认 runner 标签为 `collection-wait`。[可选参数](../README.md#workflows-and-environment)由共享工作流传递。
+3. `config` 和 `plan` 二选一。`plan` 指向完整的 JSON 计划。两种路径都须指向当前提交内的文件。省略 `site` 时由 daemon 选站，也可以提供获准的站点别名。默认 runner 标签为 `collection-wait`。[可选参数](../README.zh-CN.md#工作流参数)由共享工作流传递。
 4. 对采用相同写法的独立工作流，在[工作流测试](../tests/test_collect_workflow.py)的 `CALLERS` 登记文件和输入。参数约定不同时增加对应测试。在仓库根目录、装好[开发依赖](../../../../CONTRIBUTING.md)的环境中执行离线检查。
 
 ```sh

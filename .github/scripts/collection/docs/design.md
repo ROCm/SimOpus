@@ -2,7 +2,7 @@
 
 工作流描述要测什么，runner 主机上的 `collection-daemon` 决定在哪里、何时执行。站点上的 `collection-agent` 管理计算节点。每次采集都能从工作流产物追溯到源码提交、输入、任务和执行记录。
 
-[运维手册](operations.md) · [工作流指南](workflows.md) · [命令与配置参考](../README.md)
+[运维手册](operations.md) · [工作流指南](workflows.md) · [命令与配置参考](../README.zh-CN.md)
 
 ## 架构与职责
 

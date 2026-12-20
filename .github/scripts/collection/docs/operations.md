@@ -2,7 +2,7 @@
 
 在 **runner 主机** 安装 `collection-daemon` 和 GitHub Actions runner。Daemon 通过 SSH 自动部署并调用站点的 `collection-agent`。运维命令默认在 runner 主机的服务账号下执行。
 
-[系统设计](design.md) · [工作流指南](workflows.md) · [全部命令与配置](../README.md)
+[系统设计](design.md) · [工作流指南](workflows.md) · [全部命令与配置](../README.zh-CN.md)
 
 ## 站点准备与自动部署
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 站点入口 | 专用账号、已核验的 SSH 主机密钥和允许执行 Python 的登录权限。登录节点和计算节点均需 GNU `env` 与指向 Python 3.12 的 `python3`。只允许固定旧命令的 SSH 密钥无法完成首次部署。 |
 | 存储 | 私有、可写、可执行的绝对路径 `root`，各站点独立。Slurm 登录节点和计算节点应以相同路径访问它。另提供计算节点可写的 `scratch`。 |
-| 调度与运行环境 | Slurm 账号有权运行 `sbatch`、`squeue`、`sacct`、`scontrol`、`scancel`。计算节点有 ROCm 设备权限、可用的 Podman 或 Docker，以及拉取已批准镜像的网络和空间。恢复校验所在主机也需容器运行时。使用 [direct 站点](../README.md#direct-sites)时配置节点、设备、共享或独占策略。 |
+| 调度与运行环境 | Slurm 账号有权运行 `sbatch`、`squeue`、`sacct`、`scontrol`、`scancel`。计算节点有 ROCm 设备权限、可用的 Podman 或 Docker，以及拉取已批准镜像的网络和空间。恢复校验所在主机也需容器运行时。使用 [direct 站点](../README.zh-CN.md#direct-站点)时配置节点、设备、共享或独占策略。 |
 | 模型 | 配置容器路径到宿主目录的映射。需要补下载时，提供装有已审查 SimOpus 和 `huggingface_hub` 的站点 Python、已批准的模型提交及站点账号保存的 Hugging Face 令牌。只读缓存可加 `private_cache`。只读配置或分词器的任务须提前放好所需小文件。 |
 
 首次联系站点时，daemon 将自己安装版本中的 agent、启动脚本、设备工具和站点策略上传到私有临时目录。站点核验文件和启动能力后，原子发布到 `root/agents/<摘要>`。重复请求复用已验证版本。缺失或损坏时自动修复，代码或策略变化时部署新版本。旧任务仍使用提交时的版本，运行期间保留旧目录。
@@ -50,8 +50,8 @@
 }
 ```
 
-- `direct` 功能允许直接提交作业配置或计划，`backend` 决定执行方式。示例使用默认 Podman 和调度器默认资源。按站点补全[分区、预约和资源策略](../README.md#slurm-sites)。AAC 的每台计算节点使用各自的模型缓存。仅在保证占位作业自动让位的站点添加 `"placeholder_job": "GPUFILL"`。Agent 只计回可核实的单节点占用，不主动取消占位作业。
-- 采集 Flash 和 Kimi 真实权重时，按[模型策略](../README.md#site-settings)在 `model_downloads.snapshots` 中填写与对应 [YAML](../jobs/) 一致的完整提交，并配置 `model_downloads.python`。Flash `server_prompt` 另需映射 `/models/DeepSeek-V4.1-Flash` 下的配置和分词器文件，并启用[主机测量策略](../README.md#host-measurements)。它不会触发权重下载。
+- `direct` 功能允许直接提交作业配置或计划，`backend` 决定执行方式。示例使用默认 Podman 和调度器默认资源。按站点补全[分区、预约和资源策略](../README.zh-CN.md#slurm-站点)。AAC 的每台计算节点使用各自的模型缓存。仅在保证占位作业自动让位的站点添加 `"placeholder_job": "GPUFILL"`。Agent 只计回可核实的单节点占用，不主动取消占位作业。
+- 采集 Flash 和 Kimi 真实权重时，按[模型策略](../README.zh-CN.md#模型下载与缓存)在 `model_downloads.snapshots` 中填写与对应 [YAML](../jobs/) 一致的完整提交，并配置 `model_downloads.python`。Flash `server_prompt` 另需映射 `/models/DeepSeek-V4.1-Flash` 下的配置和分词器文件，并启用[主机测量策略](../README.zh-CN.md#主机测量)。它不会触发权重下载。
 
 ## 一键安装与扩缩容
 
@@ -129,7 +129,7 @@ collection-daemon sites --json
 | --- | --- |
 | 没有任务，`detail` 报输入或平台不兼容 | 核对配置、模型路径、GPU 和软件版本。修正输入后发起新工作流。临时构建故障通常停在 `PLANNING`，恢复构建环境后会重试。 |
 | 某个任务失败 | 按 `site`、`job` 和 `attempt` 查调度记录及站点 `root/attempts/<attempt>/worker.log`。排查镜像、模型授权、缓存、空间和设备。修复后按提示用 `collection-daemon retry REQUEST TASK LAST_ATTEMPT --node NODE` 指定节点，或用 `--site OTHER` 指向其他兼容站点。从未执行时用 `''` 代替执行 ID。 |
-| `UNKNOWN`、`ABORTING` 或告警仍在核对 | 先恢复连接，核对调度器、回执和临时目录，避免重复投递。仅在站点管理员已证实未提交或确实丢失后，使用 [agent 的 attest 命令](../README.md#commands)记录证据。 |
+| `UNKNOWN`、`ABORTING` 或告警仍在核对 | 先恢复连接，核对调度器、回执和临时目录，避免重复投递。仅在站点管理员已证实未提交或确实丢失后，使用 [agent 的 attest 命令](../README.zh-CN.md#站点命令)记录证据。 |
 | 所有任务均为 `ACCEPTED`，结果尚未交付 | 查 daemon 日志、磁盘、任务包和合并环境。恢复后会重试合并。已是 `READY` 或 `DELIVERED` 但上传失败时，在 Actions 选择 **Re-run jobs** 重新取回。 |
 
 ## 调整队列 B 的拆分粒度
