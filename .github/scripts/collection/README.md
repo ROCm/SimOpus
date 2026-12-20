@@ -325,6 +325,7 @@ VRAM and at least 1 GiB of unexplained VRAM. A scan cannot reserve a GPU.
 | `minutes`, `mem`, `cpus_per_task` | Scheduler defaults | Wall time, memory size and CPU count for GPU work |
 | `mem_per_gpu`, `cpus_per_gpu` | Unset | Memory size and CPU count for each GPU of a job, in place of `mem` and `cpus_per_task`. A measurement of several GPUs gets its multiple. A request that names memory or CPUs replaces the one it names |
 | `gpu_gres_type` | Untyped | GPU type passed with the requested count |
+| `placeholder_job` | Disabled | Exact Slurm job name the site guarantees will yield its allocation on submission. The agent credits only confirmed single-node allocations, leaving real jobs and unhealthy nodes unchanged |
 | `whole_node` | False | Require a full GPU load matching capacity and request exclusive use |
 | `overrides` | None | Allowed partition and reservation lists and upper bounds for minutes, memory and CPUs |
 | `scontrol_status` | False | Consult the controller for missing accounting records while it still retains the job |

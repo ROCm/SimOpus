@@ -14,6 +14,11 @@ def check_site_options(config):
         )
     if "backend" in config:
         require(config["backend"] in BACKENDS, "unknown scheduler")
+    if "placeholder_job" in config:
+        require(
+            config.get("backend") == "slurm" and name(config["placeholder_job"]),
+            "placeholder_job requires Slurm",
+        )
     if "model_mounts" in config:
         check_mounts(config["model_mounts"])
     if "model_downloads" in config:

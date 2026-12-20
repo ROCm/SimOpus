@@ -369,6 +369,57 @@ def reserved_pool(config):
     return set(nodes) == set(config["nodes"]) and len(nodes) == int(fields["NodeCnt"])
 
 
+def credit_placeholders(rows, job):
+    """Count only allocations the site promises Slurm will preempt on demand."""
+    try:
+        output = native(
+            [
+                "squeue",
+                "--noheader",
+                "--states=RUNNING",
+                "--name=" + name(job),
+                "--nodelist=" + ",".join(rows),
+                "--noconvert",
+                "--Format=Name:80|,State:20|,NumNodes:10|,NodeList:80|,tres-alloc:1024",
+            ]
+        )
+    except (OSError, subprocess.SubprocessError):
+        # If the controller cannot prove a reclaimable allocation, use its
+        # unmodified node counters for this round.
+        return
+    for line in output.splitlines():
+        parts = [field.strip() for field in line.split("|")]
+        if len(parts) != 5 or parts[:3] != [job, "RUNNING", "1"]:
+            continue
+        row = rows.get(parts[3])
+        if not row:
+            continue
+        state, *flags = row["state"].split("+")
+        if state not in ("MIXED", "ALLOCATED") or set(flags) - {"RESERVED"}:
+            continue
+        try:
+            resources = dict(pair.split("=", 1) for pair in parts[4].split(","))
+            gpus = int(resources["gres/gpu"])
+            cpus = int(resources["cpu"])
+            mem = memory(resources["mem"])
+        except (KeyError, ValueError):
+            continue
+        credit = dict(gpus=gpus, cpus=cpus, memory=mem)
+        if (
+            gpus <= 0
+            or cpus < 0
+            or any(
+                row[key] + amount > row["total_" + key]
+                for key, amount in credit.items()
+            )
+        ):
+            continue
+        for key, amount in credit.items():
+            row[key] += amount
+        row["available"] = True
+        row["idle"] = all(row[key] == row["total_" + key] for key in credit)
+
+
 def node_capacity(config):
     """Read the controller's allocation counters. Never infer idle from an error."""
     nodes = list(map(name, config["nodes"]))
@@ -403,6 +454,8 @@ def node_capacity(config):
             total_memory=mem * 1024,
         )
     require(rows.keys() == set(nodes), "incomplete Slurm inventory")
+    if "placeholder_job" in config:
+        credit_placeholders(rows, config["placeholder_job"])
     return rows
 
 

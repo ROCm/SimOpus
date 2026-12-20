@@ -338,3 +338,72 @@ def test_reservation_is_rechecked_before_a_native_claim(cluster):
     with pytest.raises(ValueError, match="reservation no longer covers"):
         Site(settings).submit(attempt["intent"])
     assert not queue.calls("sbatch")
+
+
+def test_placeholder_only_node_is_idle_without_cancelling_any_job(cluster):
+    start, capacity, queue, settings, _ = cluster
+    settings["placeholder_job"] = "GPUFILL"
+    capacity(
+        node(1, state="DOWN"),
+        node(2, state="ALLOCATED", gpus=8, cpus=256, memory=3000000),
+    )
+    executable(
+        queue.root / "squeue",
+        """case " $* " in
+        *" --name=GPUFILL "*" --Format="*)
+            echo 'GPUFILL   | RUNNING | 1 | node2 | cpu=256,mem=3000000M,node=1,gres/gpu=8' ;;
+        esac""",
+    )
+    daemon = start()
+    report = daemon.handler.nodes("test")["nodes"][1]["capacity"]
+    assert report["available"] and report["idle"] and report["gpus"] == 8
+    assert report["state"] == "ALLOCATED+RESERVED"
+    daemon.handler.submit(TINY | {"request": "r1"})
+    daemon.round()
+    [submission] = queue.calls("sbatch")
+    assert "--nodelist=node2" in submission
+    assert not queue.calls("scancel")
+
+
+def test_placeholder_credit_preserves_other_jobs_and_operator_policy(monkeypatch):
+    settings = dict(backend="slurm", nodes=["node1", "node2"])
+    calls = []
+
+    def native(args):
+        calls.append(args)
+        if args[0] == "scontrol":
+            return "\n".join(
+                node(i, state=state, gpus=8, cpus=200, memory=2000000)
+                for i, state in [(1, "MIXED"), (2, "MIXED+DRAIN")]
+            )
+        assert "--name=GPUFILL" in args and "--states=RUNNING" in args
+        return "\n".join(
+            line + "|cpu=64,mem=350G,node=1,gres/gpu=2"
+            for line in (
+                "GPUFILL|RUNNING|1|node1",
+                "GPUFILL|RUNNING|1|node2",
+                "GPUFILL-other|RUNNING|1|node1",
+                "GPUFILL|PENDING|1|node1",
+                "GPUFILL|RUNNING|2|node1",
+                "GPUFILL|RUNNING|1|other",
+            )
+        )
+
+    monkeypatch.setattr(batch, "native", native)
+    assert batch.node_capacity(settings)["node1"]["gpus"] == 0
+    assert len(calls) == 1
+    rows = batch.node_capacity(settings | {"placeholder_job": "GPUFILL"})
+    assert rows["node1"]["gpus"] == 2 and rows["node1"]["cpus"] == 120
+    assert rows["node1"]["memory"] == 1000000 * 1024 + 350 * 1024**2
+    assert not rows["node1"]["idle"]
+    assert not rows["node2"]["available"] and rows["node2"]["gpus"] == 0
+
+
+@pytest.mark.parametrize("bad", [None, "GPUFILL*", "x,y", "--job"])
+def test_placeholder_policy_requires_an_exact_slurm_name(bad):
+    from shared.settings import check_site_options
+
+    with pytest.raises(ValueError):
+        check_site_options(dict(backend="slurm", placeholder_job=bad))
+    with pytest.raises(ValueError):
+        check_site_options(dict(backend="direct", placeholder_job="GPUFILL"))
