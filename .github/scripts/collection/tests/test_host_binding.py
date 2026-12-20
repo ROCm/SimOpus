@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from collection_agent import batch, worker
-from collection_agent.site import Site
-from collection_shared.common import publish, read
+from agent import batch, worker
+from agent.site import Site
+from shared.common import publish, read
 from conftest import executable, staged
 
 IMAGE = "fixture@sha256:" + "a" * 64

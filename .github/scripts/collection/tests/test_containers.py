@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
+from agent import worker
 
 IMAGE = "fixture@sha256:" + "e" * 64
 
@@ -62,7 +62,7 @@ esac
 def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
     tmp_path, monkeypatch, role
 ):
-    from collection_daemon import isolated
+    from daemon import isolated
 
     commands = []
 
@@ -90,7 +90,7 @@ def test_sandbox_disposes_of_its_root_and_expires_inside_the_container(
 def test_sandbox_shows_the_models_of_its_settings_to_a_build_only(
     tmp_path, monkeypatch, role
 ):
-    from collection_daemon import isolated
+    from daemon import isolated
 
     commands = []
     monkeypatch.setattr(
@@ -253,7 +253,7 @@ def test_sigterm_unwinds_the_installed_command(lab, tmp_path, monkeypatch, role)
     import json
     import time
 
-    from collection_agent.site import Site
+    from agent.site import Site
     from conftest import container_site, staged
 
     command = Path(__file__).resolve().parents[1] / (
@@ -300,7 +300,7 @@ esac
 def test_bounded_command_receives_term_before_forced_cleanup(tmp_path):
     import sys
 
-    from collection_shared.containers import bounded_run
+    from shared.containers import bounded_run
 
     marker = tmp_path / "cleaned"
     script = f"""
@@ -337,7 +337,7 @@ def test_collect_handles_exit_racing_the_group_signal(tmp_path, monkeypatch, ign
 
 
 def test_container_exit_124_before_deadline_is_a_collector_failure(lab, monkeypatch):
-    from collection_agent.site import Site
+    from agent.site import Site
     from conftest import container_site, staged
 
     config = container_site(lab[1])
@@ -351,7 +351,7 @@ def test_container_exit_124_before_deadline_is_a_collector_failure(lab, monkeypa
 
 
 def test_docker_sandbox_refuses_a_podman_runtime(tmp_path, monkeypatch):
-    from collection_daemon import isolated
+    from daemon import isolated
 
     monkeypatch.setenv("SIMOPUS_COLLECTION_TIMEOUT", "300")
     monkeypatch.setattr(
@@ -363,7 +363,7 @@ def test_docker_sandbox_refuses_a_podman_runtime(tmp_path, monkeypatch):
 
 
 def test_sandbox_and_worker_share_one_container_policy(tmp_path, monkeypatch):
-    from collection_daemon import isolated
+    from daemon import isolated
 
     commands = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: commands.append(cmd))
@@ -388,7 +388,7 @@ def test_sandbox_and_worker_share_one_container_policy(tmp_path, monkeypatch):
 def test_cleanup_captures_runtime_diagnostics_even_after_auto_removal(
     tmp_path, monkeypatch, capfd
 ):
-    from collection_shared.containers import managed, run_options
+    from shared.containers import managed, run_options
 
     runtime = tmp_path / "docker"
     runtime.write_text('#!/bin/sh\necho "No such container" >&2\nexit "$RESULT"\n')

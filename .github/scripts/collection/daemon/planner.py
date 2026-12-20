@@ -12,8 +12,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from collection_shared.common import name, publish, require
-from collection_shared.transfer import receive
+from shared.common import name, publish, require
+from shared.transfer import receive
 
 from .build import checkpoint_needs
 from .isolated import Unavailable, exchange

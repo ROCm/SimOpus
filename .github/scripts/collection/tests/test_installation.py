@@ -13,7 +13,7 @@ def install(tmp_path, command):
     source = Path(__file__).resolve().parents[1]
     release = tmp_path / command
     release.mkdir()
-    for package in ("collection_shared", command.replace("-", "_")):
+    for package in ("shared", command.removeprefix("collection-")):
         shutil.copytree(
             source / package,
             release / package,
@@ -22,8 +22,8 @@ def install(tmp_path, command):
         (tmp_path / f"{package}.py").write_text("raise AssertionError('unsafe import')")
     if command == "collection-daemon":
         shutil.copytree(
-            source / "collection_agent",
-            release / "collection_agent",
+            source / "agent",
+            release / "agent",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         for filename in (
@@ -178,10 +178,10 @@ def test_reference_tables_cover_the_installed_commands_and_settings():
     import argparse
     import re
 
-    from collection_agent import __main__ as gateway
-    from collection_agent import batch, site, worker
-    from collection_daemon import __main__ as cli
-    from collection_daemon import client, config, handler
+    from agent import __main__ as gateway
+    from agent import batch, site, worker
+    from daemon import __main__ as cli
+    from daemon import client, config, handler
 
     release = Path(__file__).resolve().parents[1]
     notes = (release / "README.md").read_text()
@@ -223,7 +223,7 @@ def test_reference_tables_cover_the_installed_commands_and_settings():
 
 
 def test_site_documents_the_runtime_image_pull_policy():
-    from collection_shared.containers import run_options
+    from shared.containers import run_options
 
     notes = (Path(__file__).resolve().parents[1] / "README.md").read_text()
     site = notes.split("## Site settings\n")[1].split("\n## ")[0]

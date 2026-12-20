@@ -55,8 +55,8 @@ Actions checkout. Preserve the executable bits, put the directory on
 
 | Role | Files in the runner release |
 | --- | --- |
-| Service, client and isolated tools | `collection-daemon`, `collection_daemon/`, `collection_shared/` |
-| Site code the daemon packages for deployment | `collection-agent`, `collection_agent/`, `collection-worker.sh`, `allocated-devices.py` |
+| Service, client and isolated tools | `collection-daemon`, `daemon/`, `shared/` |
+| Site code the daemon packages for deployment | `collection-agent`, `agent/`, `collection-worker.sh`, `allocated-devices.py` |
 
 Python 3.12 must be available as `python3` on the runner, site login host
 and compute nodes. The launchers use GNU `env`. Docker sites and sandboxes

@@ -20,8 +20,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent
 sys.path.insert(0, str(SOURCE))
-from collection_daemon import client, config, deployment  # noqa: E402
-from collection_shared.common import digest, encode, read, require  # noqa: E402
+from daemon import client, config, deployment  # noqa: E402
+from shared.common import digest, encode, read, require  # noqa: E402
 from host import runner  # noqa: E402
 
 VERSION = "2.339.1"
@@ -174,7 +174,7 @@ def prepare_release(root, cfg, runtime):
         stage = Path(tmp) / "release"
         code = stage / "code"
         code.mkdir(parents=True)
-        for folder in ("collection_daemon", "collection_shared", "collection_agent"):
+        for folder in ("daemon", "shared", "agent"):
             for path in (SOURCE / folder).rglob("*"):
                 if path.suffix == ".py" or path.name == "LICENSE.Apache-2.0":
                     dest = code / path.relative_to(SOURCE)

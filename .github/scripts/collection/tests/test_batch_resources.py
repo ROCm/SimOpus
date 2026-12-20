@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
-from collection_agent import batch
-from collection_agent.site import Site
-from collection_shared.common import read
+from agent import batch
+from agent.site import Site
+from shared.common import read
 from conftest import container_site, staged
 
 

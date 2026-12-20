@@ -11,8 +11,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collection_shared.bundle import describe_bundle, inspect_bundle
-from collection_shared.common import (
+from shared.bundle import describe_bundle, inspect_bundle
+from shared.common import (
     InvalidReceipt,
     digest,
     has_receipt,
@@ -23,13 +23,13 @@ from collection_shared.common import (
     sha,
     sync,
 )
-from collection_shared.models import (
+from shared.models import (
     approved,
     identities,
     verify_models,
 )
-from collection_shared.settings import check_site_options
-from collection_shared.transfer import header
+from shared.settings import check_site_options
+from shared.transfer import header
 
 from .batch import (
     allocation,

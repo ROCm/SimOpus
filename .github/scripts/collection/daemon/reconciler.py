@@ -11,7 +11,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from collection_shared.common import name, require, sync
+from shared.common import name, require, sync
 
 from .state import (
     STATES,
@@ -23,7 +23,7 @@ from .state import (
 )
 from .store import Conflict, now, paused_since, placement_excluded
 
-log = logging.getLogger("collection_daemon")
+log = logging.getLogger("daemon")
 SITE_ERRORS = (OSError, subprocess.SubprocessError)
 # How long a submission that got no answer may still reach its claim. A site
 # call is cut off after minutes. This bound is deliberately far above that.

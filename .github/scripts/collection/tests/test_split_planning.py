@@ -7,11 +7,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_daemon import build
-from collection_daemon.build import InputError
-from collection_shared.bundle import inspect_bundle
-from collection_shared.common import digest, read
+from agent import worker
+from daemon import build
+from daemon.build import InputError
+from shared.bundle import inspect_bundle
+from shared.common import digest, read
 from conftest import local, prepare
 from test_upstream import run_helper
 

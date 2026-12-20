@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collection_daemon.revision import resolve
-from collection_shared.common import digest
+from daemon.revision import resolve
+from shared.common import digest
 from conftest import OFFLINE, git
 
 
@@ -33,9 +33,9 @@ def test_source_resolves_only_an_unambiguous_reachable_revision(lab):
 def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     import sys
 
-    from collection_daemon.delivery import pack_bundle
-    from collection_daemon.gateway import Client
-    from collection_shared.bundle import describe_bundle
+    from daemon.delivery import pack_bundle
+    from daemon.gateway import Client
+    from shared.bundle import describe_bundle
     from conftest import executable, staged
 
     cfg, site, rev, *_ = lab
@@ -53,7 +53,7 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
     settings.write_text(json.dumps(mirror))
     executable(
         tmp_path / "ssh",
-        f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
+        f"exec {sys.executable} {OFFLINE} agent serve {settings}",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
     c = Client(dict(mirror, ssh="second"))
@@ -72,7 +72,7 @@ def test_bundle_install_is_atomic_over_ssh(lab, tmp_path, monkeypatch):
 
 
 def test_builder_requires_a_captured_source(tmp_path):
-    from collection_daemon.build import prepare
+    from daemon.build import prepare
 
     with pytest.raises(TypeError, match="captured"):
         prepare(tmp_path / "checkout", tmp_path / "out", config=tmp_path / "job")

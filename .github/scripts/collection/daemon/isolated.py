@@ -14,16 +14,16 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from collection_shared.bundle import IMAGE
-from collection_shared.common import encode, require
-from collection_shared.containers import (
+from shared.bundle import IMAGE
+from shared.common import encode, require
+from shared.containers import (
     bounded_run,
     managed,
     resource_limits,
     run_options,
 )
-from collection_shared.models import check_mounts
-from collection_shared.transfer import MAX_ARCHIVE, MAX_DATABASE, MAX_HEADER, header
+from shared.models import check_mounts
+from shared.transfer import MAX_ARCHIVE, MAX_DATABASE, MAX_HEADER, header
 
 TIMEOUT = 1800
 CLEANUP_SECONDS = 60

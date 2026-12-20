@@ -9,10 +9,10 @@ import time
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_agent.worker import command
-from collection_shared.common import read
+from agent import worker
+from agent.site import Site
+from agent.worker import command
+from shared.common import read
 from conftest import container_site, executable, fake_runtime, staged
 
 
@@ -56,7 +56,7 @@ def test_direct_slot_stays_locked_until_the_detached_worker_exits(
     executable(
         Path(s["worker"]),
         f"while [ ! -f {go} ]; do sleep .05; done\n"
-        f'exec {sys.executable} -m collection_agent work {settings} "$1"',
+        f'exec {sys.executable} -m agent work {settings} "$1"',
     )
     gate = Site(s)
     one = staged(lab)
@@ -216,7 +216,7 @@ def test_direct_cancellation_before_measurement(lab, tmp_path, monkeypatch):
     executable(
         Path(s["worker"]),
         f"while [ ! -f {go} ]; do sleep .05; done\n"
-        f'exec {sys.executable} -m collection_agent work {config} "$1"',
+        f'exec {sys.executable} -m agent work {config} "$1"',
     )
     intent = staged(lab)
     aid = intent["attempt"]

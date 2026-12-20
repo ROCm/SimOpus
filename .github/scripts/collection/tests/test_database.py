@@ -5,9 +5,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_shared import perfdb
-from collection_shared.common import InvalidReceipt
+from agent import worker
+from shared import perfdb
+from shared.common import InvalidReceipt
 
 
 @pytest.fixture
@@ -89,7 +89,7 @@ def test_sealed_connection_bounds_values_and_allows_a_slow_scan(seed, monkeypatc
 
 
 def test_expired_backup_is_recovered_without_spending_a_retry(station, monkeypatch):
-    from collection_agent.site import Site
+    from agent.site import Site
     from test_daemon_faults import TINY, task
 
     start, site, *_ = station
@@ -115,7 +115,7 @@ def test_delayed_snapshot_directory_removal_keeps_verification_in_the_allocation
     import errno
     import os
 
-    from collection_agent.site import Site
+    from agent.site import Site
     from test_daemon_faults import TINY, task
 
     start, settings, *_ = station

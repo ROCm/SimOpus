@@ -6,10 +6,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from collection_shared.bundle import describe_bundle, inspect_bundle
-from collection_shared.common import require, sync
-from collection_shared.models import approved, verify_models
-from collection_shared.transfer import extract, receive
+from shared.bundle import describe_bundle, inspect_bundle
+from shared.common import require, sync
+from shared.models import approved, verify_models
+from shared.transfer import extract, receive
 
 
 class BundleTransferError(ValueError):

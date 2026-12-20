@@ -4,8 +4,8 @@ import shlex
 from pathlib import Path
 
 import pytest
-from collection_daemon import gateway
-from collection_daemon.gateway import Client
+from daemon import gateway
+from daemon.gateway import Client
 
 
 def check_transport(cmd, config, root):
@@ -41,7 +41,7 @@ def test_site_route_is_independent_of_payload(tmp_path, monkeypatch, custom):
         check_transport(cmd, config, tmp_path)
         return b'{"state":"UNKNOWN"}'
 
-    monkeypatch.setattr("collection_daemon.gateway.subprocess.check_output", observe)
+    monkeypatch.setattr("daemon.gateway.subprocess.check_output", observe)
     result = Client(endpoint).call("observe", {"ssh": "other", "ssh_config": "/other"})
     assert result["state"] == "UNKNOWN"
 

@@ -9,9 +9,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from collection_daemon.client import input_name
-from collection_shared.common import digest, read
-from collection_shared.perfdb import database
+from daemon.client import input_name
+from shared.common import digest, read
+from shared.perfdb import database
 
 pytest.importorskip("simopus.sdk")
 from merge_dashboard import dashboard_configs, merge_dashboard  # noqa: E402
@@ -60,7 +60,7 @@ def dashboard(tmp_path, monkeypatch):
     subprocess.run(
         [
             sys.executable,
-            Path(__file__).parents[1] / "collection_daemon/helpers/seed.py",
+            Path(__file__).parents[1] / "daemon/helpers/seed.py",
             seed,
         ],
         check=True,

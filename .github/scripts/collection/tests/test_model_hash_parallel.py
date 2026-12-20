@@ -6,8 +6,8 @@ import os
 from threading import Barrier, Event
 
 import pytest
-from collection_shared import models
-from collection_shared.common import digest, encode
+from shared import models
+from shared.common import digest, encode
 from test_models import same_metadata
 
 WORKERS = "SIMOPUS_COLLECTION_MODEL_HASH_WORKERS"

@@ -16,7 +16,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from collection_shared.common import digest, encode, require
+from shared.common import digest, encode, require
 
 from .delivery import INPUT_SUFFIXES
 

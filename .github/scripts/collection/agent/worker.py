@@ -14,8 +14,8 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from collection_shared.bundle import IMAGE, environment, inspect_bundle
-from collection_shared.common import (
+from shared.bundle import IMAGE, environment, inspect_bundle
+from shared.common import (
     InvalidReceipt,
     digest,
     has_receipt,
@@ -27,22 +27,22 @@ from collection_shared.common import (
     stop_process,
     sync,
 )
-from collection_shared.containers import (
+from shared.containers import (
     bounded_run,
     managed,
     resource_limits,
     run_options,
 )
-from collection_shared.models import (
+from shared.models import (
     approved,
     fingerprint,
     inputs,
     mount,
     verify_models,
 )
-from collection_shared.perfdb import DatabaseTimeout, database, sql_deadline
-from collection_shared.settings import RUNTIMES
-from collection_shared.transfer import MAX_DATABASE, MAX_INPUT
+from shared.perfdb import DatabaseTimeout, database, sql_deadline
+from shared.settings import RUNTIMES
+from shared.transfer import MAX_DATABASE, MAX_INPUT
 
 from .batch import cpu_set, host_cpu_count, rocm_device_count
 from .checkpoints import prepare_weights, report_cache

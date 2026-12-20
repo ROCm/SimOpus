@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 
 import pytest
-from collection_agent.site import Site
-from collection_shared.bundle import inspect_bundle
-from collection_shared.common import read
+from agent.site import Site
+from shared.bundle import inspect_bundle
+from shared.common import read
 from conftest import prepare
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")
@@ -103,7 +103,7 @@ def test_job_of_one_entry_becomes_two_tasks_of_four_gpus_and_four_of_two(
     tmp_path, checkpoint
 ):
     """The job names both Engine sizes in one grid, and the planner divides it."""
-    from collection_daemon.build import InputError
+    from daemon.build import InputError
     from test_upstream import PARTS
     from test_upstream import flash_job as job_of_both_sizes
 
@@ -180,7 +180,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
     tmp_path, checkpoint
 ):
     """A division names the size of an Engine only where a job has two."""
-    from collection_daemon.build import InputError
+    from daemon.build import InputError
 
     config = flash_job(tmp_path / "flash.json", checkpoint, [4])
     image = "fixture@sha256:" + "a" * 64
@@ -201,7 +201,7 @@ def test_job_of_one_size_the_engine_does_not_have_is_refused_as_the_command_does
 def test_job_whose_checkpoint_leaves_the_approved_directory_is_refused(tmp_path):
     """A refusal of the input, which no later build of the same request changes."""
     import yaml
-    from collection_daemon.build import InputError
+    from daemon.build import InputError
 
     job = yaml.safe_load(FLASH.read_text())
     (entry,) = [e for e in job["collect"].values() if "checkpoint" in e]

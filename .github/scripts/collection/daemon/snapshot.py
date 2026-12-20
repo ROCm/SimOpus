@@ -9,10 +9,10 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from collection_shared.bundle import environment, inspect_bundle
-from collection_shared.common import digest, require, sync
-from collection_shared.models import fingerprint, model_key
-from collection_shared.perfdb import database
+from shared.bundle import environment, inspect_bundle
+from shared.common import digest, require, sync
+from shared.models import fingerprint, model_key
+from shared.perfdb import database
 
 IDENTITY = ("source", "revision", "gpu", "framework", "image")
 

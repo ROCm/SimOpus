@@ -3,10 +3,10 @@
 import os
 
 import pytest
-from collection_agent import batch
-from collection_agent.site import Site
-from collection_daemon.gateway import Client
-from collection_shared.common import read
+from agent import batch
+from agent.site import Site
+from daemon.gateway import Client
+from shared.common import read
 from conftest import container_site, executable, gateway, staged
 
 AID = "b" * 32

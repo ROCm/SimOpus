@@ -14,8 +14,8 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from collection_shared.bundle import IMAGE
-from collection_shared.common import name, publish, require
+from shared.bundle import IMAGE
+from shared.common import name, publish, require
 
 from .delivery import INPUT_SUFFIXES, direct_recipe
 from .revision import resolve
@@ -722,7 +722,7 @@ class Handler:
                 "choose one or more configured nodes",
             )
             self.store.set_excluded(site, nodes, action == "exclude")
-            logging.getLogger("collection_daemon").info(
+            logging.getLogger("daemon").info(
                 "%s nodes at %s: %s", action, site, ", ".join(nodes)
             )
             self.wake()

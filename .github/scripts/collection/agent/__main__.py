@@ -6,7 +6,7 @@ import signal
 import sys
 from pathlib import Path
 
-from collection_shared.common import read, terminate_command
+from shared.common import read, terminate_command
 
 from .site import Site, serve
 

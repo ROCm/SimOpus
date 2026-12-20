@@ -8,8 +8,8 @@ unknown for ever. A site can let the controller answer while it still remembers.
 import os
 
 import pytest
-from collection_agent.site import Site
-from collection_daemon import reconciler
+from agent.site import Site
+from daemon import reconciler
 from conftest import container_site, executable, staged
 from test_daemon_faults import TINY, Slurm, task
 

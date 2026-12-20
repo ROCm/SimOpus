@@ -16,10 +16,10 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_daemon.gateway import Client
-from collection_shared.common import digest, publish, read
+from agent import worker
+from agent.site import Site
+from daemon.gateway import Client
+from shared.common import digest, publish, read
 from conftest import OFFLINE, container_site, executable, fake_runtime
 
 TINY = dict(input=dict(kind="profile", name="tiny"), simopus_revision="v1")
@@ -936,7 +936,7 @@ def gateway(site, tmp_path, monkeypatch):
     executable(
         tmp_path / "gateway" / "ssh",
         f"[ ! -e {down} ] || exit 255\n"
-        f"exec {sys.executable} {OFFLINE} collection_agent serve {settings}",
+        f"exec {sys.executable} {OFFLINE} agent serve {settings}",
     )
     monkeypatch.setenv(
         "PATH", f"{tmp_path / 'gateway'}{os.pathsep}{os.environ['PATH']}"
@@ -1152,7 +1152,7 @@ def test_malformed_snapshot_ends_in_operator_attention(station, tmp_path, bad_ty
 def test_restart_recovers_job_by_name_and_cancels_that_job(
     station, tmp_path, monkeypatch
 ):
-    import collection_agent.site as gateway
+    import agent.site as gateway
 
     start, site, *_ = station
     queue = Slurm(tmp_path / "slurm", monkeypatch)

@@ -15,8 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from collection_agent.site import Site
-from collection_shared.common import read
+from agent.site import Site
+from shared.common import read
 from conftest import commit, fake_bundle, git
 from test_daemon_faults import (
     TINY,
@@ -841,7 +841,7 @@ def two_platforms(station, tmp_path):
 
 def builder(monkeypatch, plans):
     """Stand in for the isolated builder: it plans for the GPU models of `plans`."""
-    from collection_daemon import planner
+    from daemon import planner
 
     asked = []
 

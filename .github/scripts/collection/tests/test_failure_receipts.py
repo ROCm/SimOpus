@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_shared.common import read
+from agent import worker
+from agent.site import Site
+from shared.common import read
 from conftest import executable, staged
 
 
@@ -181,7 +181,7 @@ def test_recovery_defaults_to_measurement_runtime(allocation, monkeypatch, overr
         seen.append(site["runtime"])
         return {"state": "STAGED"}
 
-    monkeypatch.setattr("collection_agent.site.execute", verify)
+    monkeypatch.setattr("agent.site.execute", verify)
     site.recover(intent)
     assert seen == [override or "docker"]
 
@@ -224,7 +224,7 @@ def test_bad_receipt_is_definitive_across_the_gateway(allocation, tmp_path):
 
 
 def test_attestation_does_not_follow_a_dangling_snapshot(allocation, tmp_path):
-    from collection_shared.common import InvalidReceipt
+    from shared.common import InvalidReceipt
 
     intent, gate, aid = allocation
     (gate.folder(aid) / "staged.json").write_text("{}")
@@ -257,7 +257,7 @@ def test_receipt_reader_does_not_probe_the_path_before_opening(
         return
     work.mkdir(parents=True)
     target.write_text("{")
-    from collection_shared.common import InvalidReceipt
+    from shared.common import InvalidReceipt
 
     if filename == "collector.json":
         with pytest.raises(InvalidReceipt, match=filename):

@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from collection_shared.common import name, require
+from shared.common import name, require
 
 
 def native(args):

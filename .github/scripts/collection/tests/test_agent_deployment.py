@@ -10,10 +10,10 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from collection_daemon import bootstrap, deployment
-from collection_daemon.config import Sites
-from collection_daemon.gateway import Client
-from collection_shared.common import digest, read
+from daemon import bootstrap, deployment
+from daemon.config import Sites
+from daemon.gateway import Client
+from shared.common import digest, read
 from conftest import FIXTURE_IMAGE, container_site, executable, fake_runtime, staged
 from test_backends import wait_for
 from test_daemon_faults import Slurm
@@ -51,8 +51,8 @@ def test_concurrent_cold_start_and_repair(tmp_path, login, monkeypatch):
     with zipfile.ZipFile(release / "collection-agent") as archive:
         assert {name.split("/")[0] for name in archive.namelist()} == {
             "__main__.py",
-            "collection_agent",
-            "collection_shared",
+            "agent",
+            "shared",
         }
     agent = release / "collection-agent"
     before = agent.stat()

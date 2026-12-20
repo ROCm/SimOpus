@@ -7,15 +7,15 @@ import socket
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_daemon.config import Paths
-from collection_daemon.delivery import pack_bundle
-from collection_daemon.gateway import Client
-from collection_daemon.reconciler import Reconciler
-from collection_shared.bundle import describe_bundle
-from collection_shared.common import digest, read
-from collection_shared.models import identities
+from agent import worker
+from agent.site import Site
+from daemon.config import Paths
+from daemon.delivery import pack_bundle
+from daemon.gateway import Client
+from daemon.reconciler import Reconciler
+from shared.bundle import describe_bundle
+from shared.common import digest, read
+from shared.models import identities
 from conftest import executable, fake_bundle, gateway, staged
 
 REVISION = "c" * 40

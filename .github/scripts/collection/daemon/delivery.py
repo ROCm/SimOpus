@@ -8,10 +8,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from collection_shared.bundle import describe_bundle, inspect_bundle
-from collection_shared.common import digest, encode, name, require, sha, sync
-from collection_shared.models import approved, fingerprint, held, identities
-from collection_shared.transfer import MAX_DATABASE, MAX_INPUT, extract, header, receive
+from shared.bundle import describe_bundle, inspect_bundle
+from shared.common import digest, encode, name, require, sha, sync
+from shared.models import approved, fingerprint, held, identities
+from shared.transfer import MAX_DATABASE, MAX_INPUT, extract, header, receive
 
 from .build import InputError, prepare
 

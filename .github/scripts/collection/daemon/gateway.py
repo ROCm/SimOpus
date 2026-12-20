@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from collection_shared.common import encode, name, require
+from shared.common import encode, name, require
 
 from . import bootstrap, deployment
 
@@ -62,7 +62,7 @@ class Client:
         require(path is None or upload or action == "retrieve", "invalid transfer")
         if not deployment.managed(self.config):
             # A runner can also host a site with a local worker.
-            from collection_agent.site import Site
+            from agent.site import Site
 
             site = Site(self.config)
             if upload:

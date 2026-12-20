@@ -6,10 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collection_daemon.bootstrap import REQUEST
-from collection_daemon.config import Sites
-from collection_daemon.gateway import Client
-from collection_shared.common import encode
+from daemon.bootstrap import REQUEST
+from daemon.config import Sites
+from daemon.gateway import Client
+from shared.common import encode
 from conftest import executable, staged
 
 
@@ -145,9 +145,7 @@ def test_shared_login_keeps_attempts_in_separate_roots(lab, tmp_path, monkeypatc
 def test_invalid_deployment_rejected_before_ssh_or_file_io(
     monkeypatch, tmp_path, invalid
 ):
-    monkeypatch.setattr(
-        "collection_daemon.gateway.ssh", lambda *args: pytest.fail("SSH called")
-    )
+    monkeypatch.setattr("daemon.gateway.ssh", lambda *args: pytest.fail("SSH called"))
     client = Client(
         dict({"ssh": "shared", "backend": "slurm", "root": str(tmp_path)}, **invalid)
     )
@@ -159,7 +157,7 @@ def test_invalid_deployment_rejected_before_ssh_or_file_io(
 
 @pytest.mark.parametrize("key", ["slurm_gateway", "spur_adapter", "no_requeue"])
 def test_removed_site_options_are_rejected_at_both_boundaries(lab, station, key):
-    from collection_agent.site import Site
+    from agent.site import Site
 
     start, site, *_ = station
     settings = dict(site, **{key: False})

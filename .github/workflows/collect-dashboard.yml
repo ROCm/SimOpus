@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           export PYTHONPATH="$GITHUB_WORKSPACE/src${PYTHONPATH:+:$PYTHONPATH}"
           export SIMOPUS_PERFDB_DIR="$SIMOPUS_COLLECTION_RESULT/seed"
-          python3 .github/scripts/collection/collection_daemon/helpers/seed.py "$SIMOPUS_PERFDB_DIR/perfdb.sqlite"
+          python3 .github/scripts/collection/daemon/helpers/seed.py "$SIMOPUS_PERFDB_DIR/perfdb.sqlite"
           python3 .github/scripts/collection/merge_dashboard.py "$SIMOPUS_COLLECTION_RESULT"
       - name: Upload the merged Dashboard PerfDB
         id: upload

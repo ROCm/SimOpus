@@ -3,10 +3,10 @@
 import json
 
 import pytest
-from collection_agent.site import Site
-from collection_daemon.gateway import Client
-from collection_daemon.store import Conflict
-from collection_shared.common import digest
+from agent.site import Site
+from daemon.gateway import Client
+from daemon.store import Conflict
+from shared.common import digest
 
 TINY = dict(input=dict(kind="profile", name="tiny"), simopus_revision="v1")
 

@@ -24,7 +24,7 @@ from . import config
 from .state import alerting
 from .store import ALL_SITES, IN_FLIGHT, paused_since, read_only, read_queues
 
-log = logging.getLogger("collection_daemon.dashboard")
+log = logging.getLogger("daemon.dashboard")
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 ACTIVE_REQUEST_STATES = frozenset(

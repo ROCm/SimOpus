@@ -9,13 +9,13 @@ import zipfile
 from functools import cache
 from pathlib import Path
 
-from collection_shared import settings
-from collection_shared.common import encode, open_regular, require
+from shared import settings
+from shared.common import encode, open_regular, require
 
 from . import bootstrap
 
 SOURCE = Path(__file__).resolve().parents[1]
-log = logging.getLogger("collection_daemon")
+log = logging.getLogger("daemon")
 
 
 @cache
@@ -25,7 +25,7 @@ def program():
     archive.write(b"#!/usr/bin/env -S python3 -IB\n")
     with zipfile.ZipFile(archive, "w") as app:
         files = {"__main__.py": SOURCE / "collection-agent"}
-        for package in ("collection_agent", "collection_shared"):
+        for package in ("agent", "shared"):
             folder = SOURCE / package
             require(
                 not folder.is_symlink() and (folder / "__init__.py").is_file(),

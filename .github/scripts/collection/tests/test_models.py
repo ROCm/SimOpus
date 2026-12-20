@@ -9,12 +9,12 @@ import struct
 from pathlib import Path
 
 import pytest
-from collection_agent import checkpoints, worker
-from collection_agent.site import Site
-from collection_daemon import snapshot
-from collection_daemon.delivery import recipe_id
-from collection_shared import models
-from collection_shared.common import digest, encode, read
+from agent import checkpoints, worker
+from agent.site import Site
+from daemon import snapshot
+from daemon.delivery import recipe_id
+from shared import models
+from shared.common import digest, encode, read
 from conftest import container_site, staged
 
 
@@ -198,7 +198,7 @@ def test_snapshot_rejects_mixed_target_or_draft_but_accepts_replicas(lab, tmp_pa
 
 
 def test_checkpoint_digest_tracks_bytes_and_relative_names_only(lab, tmp_path):
-    from collection_shared.models import identities
+    from shared.models import identities
 
     meta = with_models(lab, tmp_path)
     copy = tmp_path / "elsewhere"
@@ -240,7 +240,7 @@ def cached_model(cache):
 
 
 def test_cache_snapshot_of_links_is_the_model_its_files_are(tmp_path):
-    from collection_shared.models import identities
+    from shared.models import identities
 
     snapshot = cached_model(tmp_path / "cache")
     copy = tmp_path / "copy"
@@ -258,7 +258,7 @@ def test_cache_snapshot_of_links_is_the_model_its_files_are(tmp_path):
 
 
 def test_model_folder_link_is_read_as_the_folder_it_names(tmp_path):
-    from collection_shared.models import identities
+    from shared.models import identities
 
     plain, linked, shared = (tmp_path / name for name in ("plain", "linked", "shared"))
     for root in (plain / "tokenizer", shared, linked):
@@ -478,7 +478,7 @@ def test_preverified_models_do_not_reread_weights_on_submission(
 
 
 def test_invalid_bundle_input_never_reads_a_path_outside_the_bundle(lab):
-    from collection_shared.bundle import inspect_bundle
+    from shared.bundle import inspect_bundle
 
     cfg, s, rev, *_ = lab
     root = Path(s["root"]) / "builds" / rev / "tiny"
@@ -490,8 +490,8 @@ def test_invalid_bundle_input_never_reads_a_path_outside_the_bundle(lab):
 
 
 def test_model_hashing_uses_the_regular_file_reader(tmp_path):
-    from collection_shared.common import InvalidReceipt
-    from collection_shared.models import content_digest
+    from shared.common import InvalidReceipt
+    from shared.models import content_digest
 
     path = tmp_path / "weights"
     path.write_bytes(b"data")

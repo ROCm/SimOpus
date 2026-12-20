@@ -8,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-from collection_shared.common import read, require, terminate_command
+from shared.common import read, require, terminate_command
 
 from . import client, config
 

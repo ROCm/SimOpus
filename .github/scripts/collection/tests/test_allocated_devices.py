@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_shared.common import read
+from agent import worker
+from agent.site import Site
+from shared.common import read
 from conftest import executable, staged
 from device_fixture import simulated
 from test_backends import native_site

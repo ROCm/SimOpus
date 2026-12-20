@@ -5,9 +5,9 @@ import time
 from pathlib import Path
 
 import pytest
-from collection_agent.site import Site
-from collection_daemon import client, reconciler
-from collection_daemon.dashboard import read_snapshot
+from agent.site import Site
+from daemon import client, reconciler
+from daemon.dashboard import read_snapshot
 from conftest import container_site, executable, fake_runtime
 from test_daemon_delivery import cli, operating, serving
 from test_daemon_faults import (

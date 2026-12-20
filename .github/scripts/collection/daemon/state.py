@@ -9,7 +9,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from collection_shared.common import digest, require
+from shared.common import digest, require
 
 from .store import ALERT_AFTER
 

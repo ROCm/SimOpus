@@ -139,7 +139,7 @@ def test_install_starts_real_daemon_and_reuses_registrations_on_resize(host):
     assert daemon["socket"] == str(root / "run/daemon.sock")
     assert set(daemon["isolation"]) == {"builder", "merger"}
     assert (root / "data/scheduler.sqlite").is_file()
-    assert (release / "code/collection_daemon/helpers/LICENSE.Apache-2.0").is_file()
+    assert (release / "code/daemon/helpers/LICENSE.Apache-2.0").is_file()
     assert os.access(release / "code/collection-agent", os.X_OK)
     assert os.access(release / "host/worker.py", os.X_OK)
     builder = json.loads((release / "runtime/environment/builder.json").read_bytes())

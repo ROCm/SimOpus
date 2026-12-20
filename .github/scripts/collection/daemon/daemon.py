@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from collection_shared.common import encode, require
+from shared.common import encode, require
 
 from .aggregator import Aggregator
 from .client import operator_hint
@@ -27,7 +27,7 @@ from .planner import Planner
 from .reconciler import Reconciler
 from .store import Conflict, SchedulerStore
 
-log = logging.getLogger("collection_daemon")
+log = logging.getLogger("daemon")
 MAX_LINE = 4 * MAX_INPUT
 RETRY_CAP = 600
 

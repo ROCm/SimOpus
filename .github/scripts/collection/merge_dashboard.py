@@ -4,11 +4,11 @@ import sys
 from pathlib import Path
 
 import yaml
-from collection_daemon.client import input_name, origin
-from collection_daemon.helpers.merge_release import merge
-from collection_daemon.state import matches
-from collection_shared.common import digest, has_receipt, name, publish, read, require
-from collection_shared.perfdb import database
+from daemon.client import input_name, origin
+from daemon.helpers.merge_release import merge
+from daemon.state import matches
+from shared.common import digest, has_receipt, name, publish, read, require
+from shared.perfdb import database
 
 
 def dashboard_configs():

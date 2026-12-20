@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from collection_agent import install, site, worker  # noqa: E402
-from collection_shared import settings  # noqa: E402
+from agent import install, site, worker  # noqa: E402
+from shared import settings  # noqa: E402
 
 container_command = worker.command
 approve = worker.approved_image
@@ -76,8 +76,8 @@ def enable():
 
 if __name__ == "__main__":
     enable()
-    if sys.argv[1:3] == ["collection_agent", "serve"]:
-        from collection_daemon.bootstrap import REQUEST
+    if sys.argv[1:3] == ["agent", "serve"]:
+        from daemon.bootstrap import REQUEST
 
         assert sys.stdin.buffer.readline() == REQUEST
     runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)

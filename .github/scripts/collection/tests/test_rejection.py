@@ -2,8 +2,8 @@
 
 import fcntl
 
-from collection_agent.site import Site
-from collection_daemon.gateway import Client
+from agent.site import Site
+from daemon.gateway import Client
 from conftest import staged
 
 

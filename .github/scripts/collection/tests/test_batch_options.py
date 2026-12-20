@@ -1,7 +1,7 @@
 """Queue flags are constructed only from typed, reviewed site settings."""
 
 import pytest
-from collection_agent import batch
+from agent import batch
 
 INTENT = {"attempt": "b" * 32, "node": "", "spec": {"gpus": 2}}
 
@@ -111,7 +111,7 @@ def test_reject_invalid_shares_of_a_gpu(options):
 
 
 def test_only_daemon_placement_sets_the_node():
-    from collection_shared.settings import check_site_options
+    from shared.settings import check_site_options
 
     site = dict(backend="slurm", nodes=["n1", "n2"], model_nodes={"a": "n1", "b": "n2"})
     check_site_options(site)

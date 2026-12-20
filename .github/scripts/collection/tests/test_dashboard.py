@@ -5,15 +5,15 @@ import threading
 from pathlib import Path
 
 import pytest
-from collection_daemon import __main__ as cli
-from collection_daemon import dashboard
-from collection_daemon.dashboard import (
+from daemon import __main__ as cli
+from daemon import dashboard
+from daemon.dashboard import (
     DashboardServer,
     read_snapshot,
     resolve_database,
 )
-from collection_daemon.state import new_intent
-from collection_daemon.store import SchedulerStore, read_only
+from daemon.state import new_intent
+from daemon.store import SchedulerStore, read_only
 
 
 def _seed_store(tmp_path: Path) -> tuple[Path, Path]:

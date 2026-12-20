@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_shared.common import read
+from agent import worker
+from agent.site import Site
+from shared.common import read
 from conftest import staged
 
 IMAGE = "fixture@sha256:" + "a" * 64
@@ -61,7 +61,7 @@ def test_inheritance_is_opt_in(tmp_path, monkeypatch):
 def test_allocation_guards_both_steps_and_new_cpu_job(batch, monkeypatch, cpu_job):
     settings, intent = batch
     site = Site(dict(settings, group_add=["keep-groups"]))
-    monkeypatch.setattr("collection_agent.site.submit_batch", lambda *_: "41")
+    monkeypatch.setattr("agent.site.submit_batch", lambda *_: "41")
     monkeypatch.setattr(site, "scheduler", lambda *_: dict(state="QUEUED", job="41"))
     site.submit(intent)
     monkeypatch.setenv("SLURM_JOB_ID", "41")

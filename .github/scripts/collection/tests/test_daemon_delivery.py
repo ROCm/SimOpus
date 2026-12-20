@@ -21,11 +21,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from collection_agent.site import Site
-from collection_daemon import client, store
-from collection_daemon.__main__ import main
-from collection_daemon.store import Conflict
-from collection_shared.common import digest, read
+from agent.site import Site
+from daemon import client, store
+from daemon.__main__ import main
+from daemon.store import Conflict
+from shared.common import digest, read
 from conftest import OFFLINE, container_site
 from test_daemon_faults import (
     TINY,
@@ -1060,7 +1060,7 @@ def test_service_stops_cleanly_and_a_killed_one_is_replaced(station, sock, tmp_p
     def serve():
         log = (tmp_path / f"service-{len(services)}.log").open("wb")
         service = subprocess.Popen(
-            [sys.executable, OFFLINE, "collection_daemon", "serve"]
+            [sys.executable, OFFLINE, "daemon", "serve"]
             + ["--config", str(tmp_path / "daemon.json")],
             stdout=log,
             stderr=log,

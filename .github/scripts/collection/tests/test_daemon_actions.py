@@ -12,9 +12,9 @@ import time
 from pathlib import Path
 
 import pytest
-from collection_agent.site import Site
-from collection_daemon import reconciler
-from collection_shared.common import digest
+from agent.site import Site
+from daemon import reconciler
+from shared.common import digest
 from conftest import container_site, executable, fake_runtime
 from test_daemon_faults import (
     TINY,
@@ -207,7 +207,7 @@ def test_task_that_waits_for_the_slot_of_a_direct_host_can_move(
     executable(
         worker,
         f"while [ ! -f {go} ]; do sleep 0.02; done\n"
-        f'exec {sys.executable} -m collection_agent work {settings} "$1"',
+        f'exec {sys.executable} -m agent work {settings} "$1"',
     )
     daemon = start(sites={"test": direct, "host": host})
     try:

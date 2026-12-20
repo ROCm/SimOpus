@@ -384,7 +384,7 @@ def test_collect_workflow_collects_with_the_code_of_the_checkout(run):
     assert done.calls == [
         [
             path,
-            ".github/scripts/collection/collection_daemon/helpers/seed.py",
+            ".github/scripts/collection/daemon/helpers/seed.py",
             str(result / "perfdb.sqlite"),
         ],
         [path, "-m", "simopus", "collector", "--run"]
@@ -495,7 +495,7 @@ def test_daemon_workflow_controls_all_sites_on_a_dedicated_runner(operation):
 def test_control_step_runs_the_bare_command_and_propagates_failure(
     run, operation, exit_code
 ):
-    from collection_daemon.__main__ import parser
+    from daemon.__main__ import parser
 
     workflow = Workflow(WORKFLOW.with_name(f"collection-daemon-{operation}.yml"))
     done = run(workflow, operation, 0, EXIT=str(exit_code))
@@ -509,7 +509,7 @@ def test_collection_of_a_job_file_calls_the_collect_workflow_once_with_the_file(
     caller,
 ):
     import yaml
-    from collection_daemon import client
+    from daemon import client
 
     config = yaml.load(caller.read_text(), Loader=yaml.BaseLoader)
     assert config["name"] == caller.stem

@@ -8,8 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from collection_shared.common import encode, read, require, stop_process
-from collection_shared.models import check_downloads, mount, snapshot_path
+from shared.common import encode, read, require, stop_process
+from shared.models import check_downloads, mount, snapshot_path
 
 
 def client_environment():

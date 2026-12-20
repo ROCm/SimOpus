@@ -6,8 +6,8 @@ The daemon deploys each site's private policy alongside the trusted agent.
 import re
 from pathlib import Path
 
-from collection_shared.common import name, read, require
-from collection_shared.settings import check_site_options
+from shared.common import name, read, require
+from shared.settings import check_site_options
 
 from . import deployment
 from .gateway import Client

@@ -10,9 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from collection_shared.bundle import IMAGE, environment, inventory
-from collection_shared.common import digest, name, publish, read, require, sha, sync
-from collection_shared.models import approved, held, identities, inputs
+from shared.bundle import IMAGE, environment, inventory
+from shared.common import digest, name, publish, read, require, sha, sync
+from shared.models import approved, held, identities, inputs
 
 HELPERS = Path(__file__).parent / "helpers"
 

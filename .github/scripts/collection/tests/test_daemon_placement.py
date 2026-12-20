@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from collection_agent import batch, checkpoints
-from collection_agent.site import Site
-from collection_daemon import client
-from collection_daemon.store import Conflict
-from collection_shared import models
-from collection_shared.common import read
+from agent import batch, checkpoints
+from agent.site import Site
+from daemon import client
+from daemon.store import Conflict
+from shared import models
+from shared.common import read
 from conftest import executable
 from test_daemon_faults import TINY, Slurm, as_operator, site_calls, task, unreachable
 
@@ -266,9 +266,7 @@ def test_busy_fixed_reservation_queues_once_without_cache_pin(cluster, monkeypat
     with pytest.raises(ValueError, match="outside the approved"):
         Site(settings).work(attempt["id"])
     monkeypatch.setenv("SLURMD_NODENAME", "node1")
-    monkeypatch.setattr(
-        "collection_agent.site.execute", lambda *args, **kwargs: args[3]
-    )
+    monkeypatch.setattr("agent.site.execute", lambda *args, **kwargs: args[3])
     assert Site(settings).work(attempt["id"]) == attempt["intent"]
 
 

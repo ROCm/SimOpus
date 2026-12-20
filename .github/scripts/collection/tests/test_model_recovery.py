@@ -4,9 +4,9 @@ import shutil
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_shared.common import digest, encode, read
+from agent import worker
+from agent.site import Site
+from shared.common import digest, encode, read
 from conftest import staged
 from test_models import same_metadata, with_models
 

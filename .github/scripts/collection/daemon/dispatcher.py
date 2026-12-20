@@ -11,7 +11,7 @@ from collections import defaultdict
 from .state import new_intent
 from .store import ALL_SITES, Conflict
 
-log = logging.getLogger("collection_daemon")
+log = logging.getLogger("daemon")
 
 
 def fits(row, demand):

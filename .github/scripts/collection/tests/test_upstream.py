@@ -10,9 +10,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from collection_agent import worker
-from collection_shared.bundle import environment, inspect_bundle
-from collection_shared.common import digest, read
+from agent import worker
+from shared.bundle import environment, inspect_bundle
+from shared.common import digest, read
 from conftest import git, local, prepare
 
 source = os.getenv("SIMOPUS_COLLECTION_SOURCE")

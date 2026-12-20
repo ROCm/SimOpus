@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-from collection_shared.common import digest, require, sha
+from shared.common import digest, require, sha
 
 
 def resolve(source, revision, ref="", *, capture=None):

@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collection_shared.common import name, require
+from shared.common import name, require
 
 
 def placement_excluded(intent, excluded):

@@ -4,9 +4,9 @@ import os
 import shutil
 
 import pytest
-from collection_agent import worker
-from collection_agent.site import Site
-from collection_shared.common import publish, read
+from agent import worker
+from agent.site import Site
+from shared.common import publish, read
 from conftest import container_site, executable, fake_runtime, staged
 
 
