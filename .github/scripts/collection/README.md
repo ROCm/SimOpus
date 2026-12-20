@@ -8,6 +8,9 @@ The daemon deploys and invokes `collection-agent` at each collection site.
 The agent submits and monitors Slurm jobs or starts direct workers. Workers
 prepare models and run the collector on the assigned machines.
 
+Read the guides in Chinese · [System design](docs/design.md) ·
+[Operations](docs/operations.md) · [Writing and using workflows](docs/workflows.md).
+
 ## Trust and access
 
 The socket's filesystem permissions are the only access control. A job
@@ -45,85 +48,55 @@ the job's reach.
 
 ## Install
 
-Install one reviewed release on the **runner host**. The daemon deploys
-`collection-agent` automatically on first contact with each site. The site
-needs no checkout, preinstalled agent, launcher links or deployment service.
+Use a dedicated non-root account on a Linux x86-64 runner host with Python
+3.12, Git, OpenSSH, Docker CLI 20.10 or later, a Docker daemon, systemd user
+services and loginctl. The account needs Docker access from user services.
+Authenticate `gh` with runner administration access or pass a private
+short-lived registration token with `--token-file FILE`. Keep secrets and
+the private configuration outside the checkout.
 
-Keep the following files together in a read-only directory outside the
-Actions checkout. Preserve the executable bits, put the directory on
-`PATH` and check `collection-daemon --help` outside the repository.
+From the reviewed repository root, run the [installer](host/install.py).
+The counts below are the defaults. Rerun the command to upgrade or resize
+either pool. A count of zero drains that pool.
 
-| Role | Files in the runner release |
-| --- | --- |
-| Service, client and isolated tools | `collection-daemon`, `daemon/`, `shared/` |
-| Site code the daemon packages for deployment | `collection-agent`, `agent/`, `collection-worker.sh`, `allocated-devices.py` |
+```sh
+.github/scripts/collection/host/install.py \
+  --config "$HOME/.config/collection-daemon/daemon.json" \
+  --wait-runners 10 --short-runners 1
+```
 
-Python 3.12 must be available as `python3` on the runner, site login host
-and compute nodes. The launchers use GNU `env`. Docker sites and sandboxes
-require Docker CLI 20.10.0 or later. Its
-[`rm --force` command](https://github.com/docker/cli/commit/9a071a993a)
-succeeds even when automatic removal has already deleted the container.
+The installer checks user lingering for startup at boot, verifies the runner
+archive and prepares a Docker environment for jobs and offline tools.
+It registers missing listeners without replacing names owned by other
+hosts. It starts the daemon, checks the socket from a job container and
+waits for runner readiness. Registration credentials stay in the listener.
+Each workflow job gets a fresh container without host GPUs or the Docker
+socket. Upgrade the pinned runner release as GitHub requires.
+
+Use a private JSON file (mode `0600`) with the [daemon settings](#daemon-settings)
+and `owner/repository` as `source_id`. The installer puts releases under
+`~/.local/share/collection-daemon`. Unless explicitly set, `data` and
+`socket` use `data/` and `run/daemon.sock` under that directory. The table
+below lists the defaults for a manually started service. The installer
+prints the client and socket paths. See the [operator guide](docs/operations.md)
+for a full example, migration, service checks and troubleshooting.
 
 ### Automatic site deployment
 
-Define each site in the daemon's private `sites` map. For example, this entry
-lets `collection-daemon nodes cluster --json` deploy the agent and query
-Slurm capacity without submitting work. Configure the approved images and
-measurement policies in [Site settings](#site-settings) before collecting.
+Define each site in the private `sites` map. For a remote site, provide a
+dedicated SSH identity with a verified host key and permission to run Python.
+Use a separate private, executable `root` per site. Slurm login and compute
+hosts must see that directory at the same path. Provide GNU `env` and
+Python 3.12 as `python3` on those hosts. Keep site credentials in the site
+account's credential stores. The daemon requires strict SSH host key checks
+and disables forwarding.
 
-```json
-{
-  "cluster": {
-    "ssh": "cluster-login",
-    "ssh_config": "/etc/collection-daemon/ssh_config",
-    "backend": "slurm",
-    "root": "/shared/collection/cluster",
-    "scratch": "/local/collection",
-    "nodes": ["node1", "node2"],
-    "features": ["placement"]
-  }
-}
-```
-
-- Give the daemon a dedicated SSH identity with a known host key and permission
-  to run Python as the site account. The account must be able to create or
-  write its private `root`. On Slurm this path must be executable and visible
-  at the same absolute path from the login host and every compute node.
-  Give sites sharing a login separate roots.
-- Protect this identity as code deployment access. Keep SSH keys and the
-  daemon configuration out of workflow jobs, builders and mergers. The
-  daemon disables SSH forwarding and requires strict host key checking.
-  A key forced to run only a previously installed agent cannot bootstrap a
-  site. The daemon never edits SSH authorization.
-- Store credentials, including the Hugging Face token, in the site account's
-  own credential stores. The daemon serializes the site policy into a private
-  `site.json`. Keep secrets out of this policy. Workers use the site's model
-  mounts and container runtime. The site needs no access to the daemon
-  socket or scheduler database.
-
-The daemon builds a Python application from its installed agent and shared
-modules. The requested Git revision and job bundle cannot select this code.
-A digest identifies the application, launcher, device helper and site policy.
-Before each request the daemon checks that release on the site. A missing
-or damaged release triggers an upload. The site checks the file contents,
-modes and agent startup in a private staging directory, then publishes the
-complete directory under `root/agents/<digest>`. Concurrent calls can share
-the same release. A matching release needs no upload.
-
-To upgrade, restart the service on the runner host with the new reviewed
-release or site settings. The next site call deploys any changed files as a
-new release. Slurm and direct workers keep the release selected at submission.
-Keep old releases while jobs can still use them. The daemon leaves receipts,
-logs, model caches and PerfDBs outside release directories. A failed install
-leaves earlier versions available to their workers and blocks the new
-request until a later contact succeeds.
-
-When migrating a manual installation, pause dispatch and finish existing
-attempts first. Preserve the old site `root` and move its policy into the
-corresponding daemon entry. Omit `gateway` and `worker` on SSH sites. Set
-`data` and `socket` explicitly to retain existing paths and match the runner's
-`SIMOPUS_COLLECTION_SOCKET` to the configured socket. The agent identifies
-Slurm attempts by their `collection-agent-<attempt>` comment.
+On contact, the daemon checks the agent application, launcher, device helper
+and site policy from its own release. It stages missing or damaged files,
+checks startup and publishes the verified directory at `root/agents/<digest>`.
+A matching release needs no upload. Keep old releases while attempts still
+use them. A site needs no checkout, preinstalled agent or deployment service.
+An SSH key forced to run an old agent cannot bootstrap a site.
 
 ## Daemon settings
 
@@ -665,11 +638,23 @@ The eight original artifacts remain available even if the merge fails.
 The merge takes its job list from `merge.needs` in `collect-dashboard.yml`,
 so independent jobs such as GEMM can share the same configuration directory.
 
+[merge_perfdb.py](merge_perfdb.py) also accepts any number of closed PerfDB
+files and unpacked daemon artifacts, including mixed inputs. Use a new
+output directory. The generic mode retains failed and SDK runs as well
+as completed collections. The parent workflow supplies `--workflow` to
+require the exact set of completed contributions from that run.
+
+```sh
+PYTHONPATH="$PWD/src" python3 .github/scripts/collection/merge_perfdb.py \
+  --output ./combined ./first/perfdb.sqlite ./second-artifact
+```
+
 The Flash `server_prompt` job reads just `config.json`, `tokenizer.json`
 and `tokenizer_config.json` at `/models/DeepSeek-V4.1-Flash`. Mount those
 files from the Flash revision used by the TP2 and TP4 jobs on shared storage
-so any node can time prompts without a weight download. Make the same
-directory available to the builder to record and verify its content digest.
+so any node can time prompts without a weight download. Optionally mount the same
+directory in the builder to pin its contents. The installer approves model
+paths without mounting or reading the model files on the runner host.
 Keep the trained Flash and Kimi snapshots under the node-local `/models/hub`
 mount and approve their revisions in `model_downloads`.
 
@@ -735,6 +720,8 @@ pool. Restrict access to both pools.
 | `AITER_JIT_DIR` | No override | Site override allowing `/tmp/pc/c/aiter` for a read-only SGLang image |
 | `GLOO_SOCKET_IFNAME`, `NCCL_SOCKET_IFNAME` | No override | Engine interface overrides allowing `lo` |
 | `MAX_JOBS` | No override | Engine build concurrency override from 1 to 32 |
+| `NOTIFY_SOCKET` | Set by systemd | Local notification socket used by the runner service to signal readiness |
+| `ACTIONS_RUNNER_INPUT_TOKEN` | Set only during registration | Short-lived token passed to the GitHub runner configurator inside a disposable container |
 | `GITHUB_ACTIONS` | Unset | The value `true` selects workflow output and origin reporting |
 | `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID` | Unset | Repository name and numeric origin ID |
 | `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` | Unset | Workflow execution and attempt used for submission and delivery |
