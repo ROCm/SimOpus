@@ -119,14 +119,6 @@ def merge_perfdb(output, inputs, *, configs=None, current=None):
         len({entry["digest"] for entry in entries}) == len(paths),
         "repeated PerfDB input",
     )
-    for path in paths:
-        require(
-            not any(
-                Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal")
-            ),
-            f"expected a closed, self-contained PerfDB: {path}",
-        )
-
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         seed = Path(tmp) / "seed.sqlite"

@@ -117,11 +117,16 @@ def copy_rows(db: sqlite3.Connection) -> int:
 
 
 def add_shard(target: Path, source: Path, release: bool) -> dict[int, int]:
+    # The manifest covers the main file alone. Never open a journal or create
+    # sidecars, even if the closed database header still selects WAL mode.
+    source = source.resolve(strict=True)
+    if any(Path(str(source) + suffix).exists() for suffix in ("-wal", "-journal")):
+        raise ValueError("expected a closed, self-contained PerfDB")
     with closing(sqlite3.connect(target, uri=True)) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute(
             "ATTACH DATABASE ? AS shard",
-            (source.resolve(strict=True).as_uri() + "?mode=ro",),
+            (source.as_uri() + "?mode=ro&immutable=1",),
         )
         db.execute("BEGIN")
         db.execute("PRAGMA defer_foreign_keys=ON")

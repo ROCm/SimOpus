@@ -15,6 +15,7 @@ from shared.common import digest, read
 from shared.perfdb import database
 
 pytest.importorskip("simopus.sdk")
+from daemon.helpers.merge_release import merge  # noqa: E402
 from merge_perfdb import merge_perfdb, workflow_configs  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parents[1] / "merge_perfdb.py"
@@ -237,6 +238,91 @@ def test_generic_accepts_mixed_sources_and_split_artifacts(dashboard):
     assert split["artifact"] == "result-7" and split["request"] == "r7"
     assert [entry["runs"] for entry in split["databases"]] == [{"1": 1}, {"1": 2}]
     assert standalone["databases"][0]["runs"] == {"1": 3}
+
+
+def test_generic_remaps_nested_keys_and_keeps_nullable_run_references(dashboard):
+    sources = [dashboard / f"inputs/result-{i}/perfdb.sqlite" for i in (1, 2)]
+    for index, source in enumerate(sources):
+        with closing(sqlite3.connect(source)) as db, db:
+            db.executescript("""
+                PRAGMA foreign_keys=ON;
+                INSERT INTO run (run_id,gpu,status,started_at,ended_at)
+                    SELECT 3,gpu,'failed',started_at,ended_at FROM run WHERE run_id=1;
+                INSERT INTO run_model VALUES (1,'model');
+                INSERT INTO server_run VALUES (5,1,0,'bf16','bf16','eager',2,1);
+                INSERT INTO trace_run VALUES (7,1,0,'eager',2,1);
+                INSERT INTO dspark_run VALUES (1,2,4,4,0,1,'test',1);
+                INSERT INTO dspark_work VALUES (1,9,'prefill');
+                INSERT INTO dspark_work_request VALUES (1,9,0,1,2,3);
+                INSERT INTO mla_ragged_extend VALUES (1,4,'test','bf16','eager',2,'EXTEND',0);
+                INSERT INTO mla_ragged_extend_request VALUES (1,4,0,0,2),(1,4,1,2,3);
+            """)
+            db.execute(
+                "INSERT INTO server_attn_module VALUES (5,'test','prefill',1,2,3,?)",
+                (index,),
+            )
+            db.execute("INSERT INTO trace_decode VALUES (7,'test',1,?)", (index,))
+            db.execute(
+                "INSERT INTO dspark_work_segment VALUES (1,9,'test',?)", (index,)
+            )
+    output = dashboard / "merged"
+    merge_perfdb(output, sources)
+    receipt = read(output / "manifest.json")
+    assert [item["databases"][0]["runs"] for item in receipt["inputs"]] == [
+        {"1": 1, "3": 3},
+        {"1": 4, "3": 6},
+    ]
+    with database(output / "perfdb.sqlite") as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert db.execute(
+            "SELECT run_id,stack_id,invocation_id FROM run WHERE status='failed' ORDER BY run_id"
+        ).fetchall() == [(3, None, None), (6, None, None)]
+        assert db.execute(
+            "SELECT s.run_id,server_run_id,trace_run_id,a.latency_ms,t.latency_ms,d.latency_ms "
+            "FROM server_run s JOIN server_attn_module a USING(server_run_id) "
+            "JOIN trace_run USING(run_id) JOIN trace_decode t USING(trace_run_id) "
+            "JOIN dspark_work_request USING(run_id) JOIN dspark_work_segment d USING(run_id,point) "
+            "ORDER BY s.run_id"
+        ).fetchall() == [(1, 5, 7, 0, 0, 0), (4, 10, 14, 1, 1, 1)]
+        assert db.execute(
+            "SELECT run_id,point,position,prefix_len,extend_len FROM mla_ragged_extend_request "
+            "ORDER BY run_id,position"
+        ).fetchall() == [(r, 4, *row) for r in (1, 4) for row in [(0, 0, 2), (1, 2, 3)]]
+
+
+def test_closed_wal_database_can_be_merged_repeatedly_without_sidecars(dashboard):
+    folder = dashboard / "archive"
+    folder.mkdir()
+    path = folder / "perfdb.sqlite"
+    sample(dashboard / "seed/perfdb.sqlite", path, 1)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    before = digest(path)
+    assert list(folder.iterdir()) == [path]
+    try:
+        for index, mode in enumerate((0o700, 0o555)):
+            folder.chmod(mode)
+            result = dashboard / f"result-{index}"
+            merge_perfdb(result, [path])
+            assert list(folder.iterdir()) == [path]
+            assert digest(path) == before
+            with database(result / "perfdb.sqlite") as db:
+                assert db.execute("SELECT latency_ms FROM allreduce").fetchall() == [
+                    (0.0,)
+                ]
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_bundle_merger_refuses_unsealed_input_before_attach(dashboard, suffix):
+    path = dashboard / "inputs/result-1/perfdb.sqlite"
+    sidecar = Path(str(path) + suffix)
+    sidecar.touch()
+    output = dashboard / "merged.sqlite"
+    with pytest.raises(ValueError, match="closed, self-contained"):
+        merge(output, [path], seed=dashboard / "seed/perfdb.sqlite")
+    assert not output.exists() and sidecar.is_file()
 
 
 def test_workflow_cli_derives_the_expected_set_from_its_caller(dashboard):
