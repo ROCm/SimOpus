@@ -10,9 +10,6 @@ The daemon deploys and invokes `collection-agent` at each collection site.
 The agent submits and monitors Slurm jobs or starts direct workers. Workers
 prepare models and run the collector on the assigned machines.
 
-Read the guides in Chinese · [System design](docs/design.md) ·
-[Operations](docs/operations.md) · [Writing and using workflows](docs/workflows.md).
-
 ## Trust and access
 
 The socket's filesystem permissions are the only access control. A job
@@ -80,8 +77,7 @@ and `owner/repository` as `source_id`. The installer puts releases under
 `~/.local/share/collection-daemon`. Unless explicitly set, `data` and
 `socket` use `data/` and `run/daemon.sock` under that directory. The table
 below lists the defaults for a manually started service. The installer
-prints the client and socket paths. See the [operator guide](docs/operations.md)
-for a full example, migration, service checks and troubleshooting.
+prints the client and socket paths.
 
 ### Automatic site deployment
 
@@ -384,6 +380,15 @@ The agent works independently of the daemon socket.
 | `69` | Daemon unreachable |
 | `75` | The wait or abort deadline elapsed. The daemon keeps tracking the work |
 
+If planning fails before any tasks exist, run `collection-daemon failures REQUEST`
+on the daemon host. Three consecutive isolated build failures move the request
+from `PLANNING` to `NEEDS_ATTENTION` and end the workflow wait. Missing source
+packs and profiles awaiting staging stay in `PLANNING` until available.
+
+After fixing the build environment or source, start a new workflow run or use
+`submit` or `collect` with a new `--request` ID. **Re-run jobs** keeps the
+original request for the same inputs. The `retry` command requires a task.
+
 ## Read-only queue dashboard
 
 Run the dashboard on the daemon host with access to the scheduler database
@@ -403,8 +408,11 @@ users without authentication. Keep it on loopback. For remote access, run
 
 Each collapsed Queue A entry represents a submitted collection. Expand it to
 see its Queue B tasks, or use the flat view to search across requests. The
-page refreshes every five seconds and shows times in Beijing time. It reads
-a consistent SQLite snapshot without contacting the daemon socket or sites.
+page refreshes once a minute and shows times in Beijing time. The page and
+API show the latest 100 requests in admission order, newest first, with
+their tasks and attempts. Site, node and GPU usage counts cover only these
+requests. Pause and exclusion settings reflect all current controls.
+Each refresh reads one SQLite snapshot without contacting the daemon or sites.
 Wait explanations are inferred from this snapshot and site settings. A
 candidate node is a possible placement until the site reports the actual host.
 
@@ -667,10 +675,10 @@ a fresh directory. The SimOpus CLI selects the daemon client when a socket
 is configured. A standalone runner needs the collector runtime. A run can
 hold one collection for each combination of inputs. Its `site`,
 `gpu`, `framework`, `image`, `cpus`, `mem`, `minutes` and `retries` inputs
-reach the daemon through the variables below and mean nothing without
-one. The job runs the SimOpus CLI of the checked-out commit with
-`python3`, so its environment needs Python, Git and the Python packages
-SimOpus depends on. With a daemon it needs no GPU and no framework.
+apply only when a daemon handles the request. The job runs the SimOpus CLI
+of the checked-out commit with `python3`, so its environment needs Python,
+Git and the Python packages SimOpus depends on. With a daemon it needs no
+GPU and no framework.
 
 The three manual controls run the installed client without inputs. Install
 the matching client and daemon release on the runner host. The daemon
@@ -695,20 +703,12 @@ the operator CLI. A `collection-wait` job holds its runner until the collection 
 The three controls and the Dashboard merge share the `collection-short`
 pool. Restrict access to both pools.
 
+The [environment variable reference](../../../docs/developer/reference/environment-variables.md#collection-daemon)
+lists each `SIMOPUS_COLLECTION_*` variable, its purpose and its default.
+Other variables used during collection are listed below.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SIMOPUS_COLLECTION_SOCKET` | Daemon socket default | Client socket, overridden by `--socket`. Its presence makes `simopus collector --run` ask the daemon |
-| `SIMOPUS_COLLECTION_SITE` | The daemon chooses | Site of a `collector-run` request |
-| `SIMOPUS_COLLECTION_GPU`, `SIMOPUS_COLLECTION_FRAMEWORK`, `SIMOPUS_COLLECTION_IMAGE` | Those of the site | Measurement conditions of a `collector-run` request |
-| `SIMOPUS_COLLECTION_CPUS`, `SIMOPUS_COLLECTION_MEM`, `SIMOPUS_COLLECTION_MINUTES` | Site settings | Resource overrides of a `collector-run` request |
-| `SIMOPUS_COLLECTION_RETRIES` | Daemon default | Automatic retries of a `collector-run` request |
-| `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline | Longest wait of `collector-run` before it exits 75 |
-| `SIMOPUS_COLLECTION_IN_CONFIG`, `SIMOPUS_COLLECTION_IN_PLAN`, `SIMOPUS_COLLECTION_IN_RUNNER` | Set by `collect.yml` | Inputs of the workflow for its shell steps |
-| `SIMOPUS_COLLECTION_RESULT`, `SIMOPUS_COLLECTION_ARTIFACT`, `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by the collection workflows | Result directory, artifact name and artifact link of a collection or Dashboard merge |
-| `SIMOPUS_COLLECTION_DEVICES` | Empty | Comma-separated device paths set by the launcher for Slurm |
-| `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | 1 | Parallel hash workers, 1 to 32, limited by CPU affinity |
-| `SIMOPUS_COLLECTION_TIMEOUT` | 1800 seconds | Isolation deadline supplied to the offline commands |
-| `SIMOPUS_COLLECTION_SOURCE` | Unset | Full clone for the integration tests |
 | `SIMOPUS_PERFDB_DIR` | `/collection-agent/work` in the worker | Attempt database directory. Builder and merger use the bundle root. `collector-run` delivers there when its command names no directory |
 | `SIMOPUS_SCRATCH_DIR`, `SIMOPUS_CACHE_DIR` | `/tmp/pc/s`, `/tmp/pc/c` | Worker scratch and cache directories |
 | `PATH`, `HOME`, `USER`, `LOGNAME` | Host values if present | Detached worker search path and account context |

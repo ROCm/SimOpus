@@ -219,7 +219,27 @@ def test_reference_tables_cover_the_installed_commands_and_settings():
         re.findall(r'"((?:SIMOPUS|GITHUB|SLURM|ROCR|HIP)_[A-Z_]+)"', sources)
     )
     variables.update("GITHUB_" + key.upper() for key in handler.ORIGIN)
-    assert variables | set(site.DIRECT_ENV) | worker.ENGINE_ENV_VALUES.keys() <= names
+    # The product reference owns collection variables, including those used
+    # only in a workflow step or the offline CPU fixture.
+    root = release.parents[2]
+    reference = (root / "docs/developer/reference/environment-variables.md").read_text()
+    section = reference.split("## Collection Daemon\n")[1].split("\n## ")[0]
+    documented = set(re.findall(r"^\| `(SIMOPUS_COLLECTION_\w+)` \|", section, re.M))
+    files = [
+        *release.rglob("*.py"),
+        *release.glob("*.sh"),
+        *(root / ".github/workflows").glob("collect*.yml"),
+    ]
+    used = {
+        name
+        for path in files
+        for name in re.findall(r"\bSIMOPUS_COLLECTION_[A-Z_]*[A-Z]\b", path.read_text())
+    }
+    assert used == documented
+    assert (
+        variables | set(site.DIRECT_ENV) | worker.ENGINE_ENV_VALUES.keys()
+        <= names | documented
+    )
 
 
 def test_site_documents_the_runtime_image_pull_policy():

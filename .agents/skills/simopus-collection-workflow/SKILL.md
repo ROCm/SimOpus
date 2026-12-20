@@ -1,17 +1,35 @@
 ---
 name: simopus-collection-workflow
-description: 新增、修改或审查 SimOpus 的 collect- GitHub Actions 采集工作流、作业配置或 Dashboard 子工作流时使用。涵盖复用 collect.yml、产物合并与离线检查。
+description: Use when adding, changing or reviewing SimOpus collect- workflows in GitHub Actions, their job inputs or Dashboard membership. Covers calls to collect.yml, artifact merging and offline checks.
 ---
 
-# 编写 SimOpus 采集工作流
+# Author SimOpus collection workflows
 
-先读 [SimOpus 入口](../simopus/SKILL.md)、[开发流程](../simopus-develop/SKILL.md#development-loop)和[工作流指南](../../../.github/scripts/collection/docs/workflows.md)。在仓库根目录使用 Python 3.12 和项目开发依赖。
+Read the [SimOpus entry point](../simopus/SKILL.md), the
+[development loop](../simopus-develop/SKILL.md#development-loop) and the
+[workflow reference](../../../.github/scripts/collection/README.md#workflows-and-environment).
+Work at the repository root with Python 3.12 and the development dependencies.
 
-1. 确认采集对象、测点、所需模型文件，以及是否加入 Dashboard。没有加入总工作流的要求时，新增独立入口。先检查相近的[作业配置](../../../.github/scripts/collection/jobs/)和调用方。
-2. 按[新增工作流](../../../.github/scripts/collection/docs/workflows.md#新增工作流)创建或调整 `collect-<任务名>.yml`，`name` 与去掉扩展名的文件名一致。在 job 层调用 `./.github/workflows/collect.yml`。`config` 和 `plan` 只传一个，使用仓库相对路径。
-3. 把选点、拆分和依赖准备留给 daemon 和站点，上传交给共享工作流。不要写入私钥、令牌、宿主路径或站点调度命令。禁止按测量结果筛选行、手工改写结果或直接在机器上启动采集。
-4. 修改总工作流时核对[合并约定](../../../.github/scripts/collection/docs/workflows.md#总工作流如何合并八份结果)。检查子工作流的 `workflow_call` 和 `artifact_id`，以及父工作流的任务名称、`merge.needs`、下载 ID 和产物路径。保留无关的工作流与输入。
-5. 补充调用方与配置测试，确认提交中存在对应输入。运行以下检查并审阅变更范围。
+1. Identify the measurements, points and model files the job needs. Start with
+   the closest [job configuration](../../../.github/scripts/collection/jobs/)
+   and its caller. Keep a new workflow independent unless it belongs in the Dashboard.
+2. Follow [GEMM](../../../.github/workflows/collect-gemm.yml). Name the file
+   `collect-<job>.yml` and the workflow `collect-<job>`. Allow `workflow_dispatch`
+   and `contents: read`. Call [`./.github/workflows/collect.yml`](../../../.github/workflows/collect.yml)
+   at job level. Pass exactly one repository-relative path to a tracked file
+   via `config` (job YAML) or `plan` (complete JSON plan).
+3. Leave placement, task splitting and model preparation to the daemon and
+   site. Let the shared workflow upload results. Keep credentials, host paths
+   and site scheduler commands out of workflows. Never filter measurements,
+   edit results or start a collection directly on a host.
+4. For a [Dashboard member](../../../.github/workflows/collect-deepseek-r1.yml),
+   expose `workflow_call` and return `jobs.collect.outputs.artifact_id`.
+   In the [parent](../../../.github/workflows/collect-dashboard.yml), match each
+   job name to its configuration stem. Check the calls, `merge.needs`, download
+   IDs, separate input directories and merged artifact paths together.
+5. Update the [caller and input tests](../../../.github/scripts/collection/tests/test_collect_workflow.py).
+   Check that the inputs exist in the revision being collected. Run the offline
+   checks and review the diff for unrelated changes.
 
 ```sh
 PYTHONPATH="$PWD/.github/scripts/collection" python -m pytest -q \
@@ -21,4 +39,8 @@ actionlint .github/workflows/collect*.yml
 git diff --check
 ```
 
-交付时列明工作流和输入路径、是否参与总工作流、检查结果及尚未验证的部分。仅在获准后通过指定 runner 上的 Actions 验证真实采集，远程操作遵守[硬件操作指南](../simopus-silicon-ops/SKILL.md)。只有实际运行成功且核对产物与清单后才能报告端到端通过，并附运行链接。
+Report workflow and input paths, Dashboard membership, checks and remaining gaps.
+For authorized live verification, use GitHub Actions on the designated runner and
+follow the [hardware operations guide](../simopus-silicon-ops/SKILL.md).
+Claim end-to-end success only after checking the successful run, artifacts and
+manifests. Include the run link.

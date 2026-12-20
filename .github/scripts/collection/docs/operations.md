@@ -113,7 +113,9 @@ collection-daemon nodes cluster --json
 
 在 runner 主机运行 `collection-daemon dashboard --config "$root/current/daemon.json"`。从自己的电脑执行 `ssh -N -L 8765:127.0.0.1:8765 RUNNER_HOST`，将 `RUNNER_HOST` 换成可登录的主机别名，再打开 <http://127.0.0.1:8765/>。
 
-页面每 5 秒刷新，时间为北京时间。展开队列 A 的请求可查看队列 B 的任务。候选节点可能与最终分配不同。`/healthz` 检查数据库访问，`/api/status` 返回只读快照。页面含内部诊断且没有登录验证，请仅监听回环地址。
+页面每分钟刷新一次，时间为北京时间。页面和 `/api/status` 按入队顺序展示队列 A 最新的 100 个请求，展开后可查看队列 B 的任务和历次执行。站点、节点和 GPU 用量仅统计这 100 个请求，暂停和排除设置仍显示当前全局配置。
+
+候选节点可能与最终分配不同。`/healthz` 检查数据库访问，`/api/status` 返回只读快照。页面含内部诊断且没有登录验证，请仅监听回环地址。
 
 ## 排查 NEEDS_ATTENTION
 
@@ -127,7 +129,8 @@ collection-daemon sites --json
 
 | 现象 | 处理 |
 | --- | --- |
-| 没有任务，`detail` 报输入或平台不兼容 | 核对配置、模型路径、GPU 和软件版本。修正输入后发起新工作流。临时构建故障通常停在 `PLANNING`，恢复构建环境后会重试。 |
+| 没有任务，`detail` 报输入或平台不兼容 | 核对配置、模型路径、GPU 和软件版本。修正输入后发起新工作流。 |
+| 没有任务，`failures` 显示构建失败 | 隔离构建连续失败 3 次后，请求转为 `NEEDS_ATTENTION`，工作流结束等待。修复构建环境或代码后，选择 **Run workflow** 发起新运行，或用 `submit`、`collect` 指定新的 `--request`。相同输入的 **Re-run jobs** 会沿用原请求，`retry` 只适用于已有任务。等待源码包或站点预装任务包的请求会保持 `PLANNING`，就绪后自动继续。 |
 | 某个任务失败 | 按 `site`、`job` 和 `attempt` 查调度记录及站点 `root/attempts/<attempt>/worker.log`。排查镜像、模型授权、缓存、空间和设备。修复后按提示用 `collection-daemon retry REQUEST TASK LAST_ATTEMPT --node NODE` 指定节点，或用 `--site OTHER` 指向其他兼容站点。从未执行时用 `''` 代替执行 ID。 |
 | `UNKNOWN`、`ABORTING` 或告警仍在核对 | 先恢复连接，核对调度器、回执和临时目录，避免重复投递。仅在站点管理员已证实未提交或确实丢失后，使用 [agent 的 attest 命令](../README.zh-CN.md#站点命令)记录证据。 |
 | 所有任务均为 `ACCEPTED`，结果尚未交付 | 查 daemon 日志、磁盘、任务包和合并环境。恢复后会重试合并。已是 `READY` 或 `DELIVERED` 但上传失败时，在 Actions 选择 **Re-run jobs** 重新取回。 |
