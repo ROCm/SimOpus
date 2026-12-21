@@ -66,6 +66,20 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
     --workload-config /inputs/fixed-length.yaml --out /runs/fixed-length
 ```
 
+## Run a range of workloads
+
+Mount a directory of [Simulator recipes](reference/cli.md#simulator-recipe-grids)
+at `/inputs`. In the image, preview a recipe and run its cases in sequence.
+
+```bash
+simopus simulator --run --recipe /inputs/study.yaml --dry-run
+simopus simulator --run --recipe /inputs/study.yaml --out /runs/study
+```
+
+Each case gets a fresh server and a separate results directory. See the
+[Dashboard examples](../examples/dashboard/README.md#run-a-deepseek-v41-flash-simulation)
+for complete Fixed and AgentX recipes.
+
 ## Run an AgentX workload
 
 The [AgentX example](../examples/simulator/agentx-replay/README.md) holds `agentx.json`,

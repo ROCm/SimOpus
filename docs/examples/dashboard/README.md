@@ -4,7 +4,7 @@
 or [one simulation](../simulator/first-simulation/README.md).
 
 Use the [Estimator index](../../../.github/config/estimator/cases.csv) to find a recipe and case ID,
-or the [Simulator index](../../../.github/config/simulator/cases.csv) to find a server and workload pair.
+or the [Simulator index](../../../.github/config/simulator/cases.csv) to find a recipe and output directory.
 The 307 MI355X cases run directly from YAML. The CSV files are for lookup only.
 
 Run the commands from [`.github/config/`](../../../.github/config/) in the
@@ -41,23 +41,26 @@ For the Dashboard's total token rate per GPU, multiply
 
 ## Run a DeepSeek V4.1 Flash simulation
 
-Pass the two files from the same directory. Use a new output path for each run.
-The image provides the model configuration and tokenizer at `/work/model`.
+Each [Simulator recipe](../../user/reference/cli.md#simulator-recipe-grids)
+defines the server, workload and parameter ranges. Preview the combinations
+with `--dry-run`. Use a new output directory for each invocation. The image
+provides the model configuration and tokenizer at `/work/model`.
 
 ### Fixed
 
 ```bash
-point=simulator/fixed/128k-1k/extend-512/tp2-c4
-simopus simulator --run --server-config "$point/server.yaml" \
-  --workload-config "$point/workload.yaml" --perfdb-dir /perfdb \
-  --out /runs/fixed-128k-1k-extend-512-tp2-c4
+simopus simulator --run --recipe simulator/fixed.yaml --dry-run
+simopus simulator --run --recipe simulator/fixed.yaml \
+  --perfdb-dir /perfdb --out /runs/fixed
 ```
 
-The 162 Fixed cases use SGLang 0.5.22 costs. The 36 cold cases disable radix
-caching. For the 126 cached cases, the input length includes the prefix
-(131072 + 512 tokens in this example). Each server file supplies the measured
-`mean_acceptance` for that case. Read the ten formal waves under `formal`
-in `result/result.json`.
+The [Fixed recipe](../../../.github/config/simulator/fixed.yaml) combines
+18 input, output and prefix settings with nine deployments using SGLang
+0.5.22 costs. The 36 cold cases disable radix caching. For the 126 cached
+cases, the input length includes the prefix. The `per_case` table preserves
+each measured `mean_acceptance` in grid order. Keep those values aligned
+when changing the grid. Find the ten formal waves under `formal` in each
+`case-*/result/result.json`.
 
 ### AgentX
 
@@ -66,15 +69,16 @@ for the first online run. The dataset, tokenizer and client caches need about
 10 GB. Each replay covers 3600 virtual seconds and can take substantial host time.
 
 ```bash
-point=simulator/agentx/C01-tp2-c1
-simopus simulator --run --server-config "$point/server.yaml" \
-  --workload-config "$point/workload.yaml" --perfdb-dir /perfdb \
-  --out /runs/agentx-C01
+simopus simulator --run --recipe simulator/agentx.yaml --dry-run
+simopus simulator --run --recipe simulator/agentx.yaml \
+  --perfdb-dir /perfdb --out /runs/agentx
 ```
 
 The nine attention-DP1 cases (C01–C05 and C07–C10) use SGLang 0.5.21 costs.
-Each pair sets the benchmark ID, concurrency, server limits and graph sizes.
-Read `result/profile_export_aiperf.json` and `result/profile_export.jsonl`.
+The [AgentX recipe](../../../.github/config/simulator/agentx.yaml) pairs
+each benchmark ID with its concurrency, server limits and graph sizes.
+Read `result/profile_export_aiperf.json` and `result/profile_export.jsonl`
+under each case directory.
 
 ## Collect new measurements
 

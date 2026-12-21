@@ -1,0 +1,151 @@
+# Fixed-length requests on SGLang 0.5.22.
+server:
+  server_args:
+    model_path: /work/model
+    tokenizer_path: /work/model
+    revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+    trust_remote_code: true
+    load_format: dummy
+    device: cpu
+    page_size: 256
+    context_length: 1048576
+    max_total_tokens: {param: max_total_tokens}
+    max_running_requests: {param: max_running_requests}
+    mem_fraction_static: {param: mem_fraction_static}
+    chunked_prefill_size: 16384
+    max_prefill_tokens: 16384
+    prefill_decode_interval: {param: prefill_decode_interval}
+    schedule_policy: fcfs
+    swa_prefix_tails: {param: swa_prefix_tails}
+    enable_decoder_swa_bounded_replay: true
+    disable_cuda_graph: true
+    speculative_algorithm: DSPARK
+    speculative_dspark_block_size: 5
+    speculative_draft_model_path: /work/model
+    speculative_draft_model_revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+    reasoning_parser: auto
+    tool_call_parser: auto
+    enable_metrics: true
+    watchdog_timeout: 3600
+    random_seed: 0
+    skip_tokenizer_init: true
+    language_model_only: true
+    disable_radix_cache: {param: disable_radix_cache}
+  simulation:
+    platform:
+      accelerator:
+        vendor: AMD
+        name: mi355x
+        hbm_capacity_gb: 288
+      num_device_per_node: {param: tp}
+    predictor:
+      name: simopus
+      database_mode: HYBRID
+      model_id: deepseek-ai/DeepSeek-V4.1-Flash
+      model_revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+      model_seed: 42
+      output_token_id: 35
+      native_analytic_model:
+        collective_latency_ms: 0.0
+        launch_latency_ms: 0.0
+        calibration: qualified_uniform_prefill_residual_v1
+        policy: dsv41_native_extend_stage_roofline_v5
+        schema_version: 2
+        tp_size: {param: tp}
+      native_capture_profile:
+        component_realization: global_worker_observer_excluded_v1
+        decode_graph_backend: full
+        fallback_policy: reject
+        full_forward_realization: dsv41_native_forward_v1
+        graph_batch_policy: pad_to_capture
+        graph_capture_batches: {param: graph_capture_batches}
+        kv_page_size: 256
+        runtime_compatibility_id: deepseek-v4.1-flash
+        schema_version: 1
+      repeated_points: mean
+      progress_kind: given_mean_acceptance
+      mean_acceptance: {param: mean_acceptance}
+      prompt_kernel_source: sglang_generate
+    scheduler:
+      backend_name: sglang
+      backend_version: 0.5.22
+      tp_size: {param: tp}
+      cp_size: 1
+      dp_size: 1
+      ep_size: 1
+      pp_size: 1
+
+workload:
+  fixed_length:
+    isl: {param: isl}
+    osl: {param: osl}
+    concurrency: {param: concurrency}
+    prefix_len: {param: prefix_len}
+    waves: 10
+    seed: 0
+    sampling_params:
+      temperature: 1.0
+      top_k: 1
+      top_p: 1.0
+
+grid:
+  # Each position describes one input, output and cached prefix.
+  - isl: [
+      131072, 131584, 132096, 133120, 131072, 131584, 132096, 133120, 262144,
+      262656, 263168, 264192, 266240, 262144, 262656, 263168, 264192, 266240,
+    ]
+    osl: [
+      1024, 1024, 1024, 1024, 2048, 2048, 2048, 2048, 1024,
+      1024, 1024, 1024, 1024, 2048, 2048, 2048, 2048, 2048,
+    ]
+    prefix_len: [
+      0, 131072, 131072, 131072, 0, 131072, 131072, 131072, 0,
+      262144, 262144, 262144, 262144, 0, 262144, 262144, 262144, 262144,
+    ]
+    disable_radix_cache: [
+      true, null, null, null, true, null, null, null, true,
+      null, null, null, null, true, null, null, null, null,
+    ]
+  # Cross each shape above with these linked TP and concurrency settings.
+  - tp: [2, 2, 2, 2, 2, 4, 4, 4, 4]
+    concurrency: [1, 4, 8, 16, 32, 1, 2, 8, 16]
+    max_total_tokens: [
+      67108864, 67108864, 67108864, 67108864, 67108864, 33554432, 33554432, 33554432, 33554432,
+    ]
+    max_running_requests: [64, 64, 64, 64, 64, 32, 32, 32, 32]
+    mem_fraction_static: [0.8, 0.8, 0.8, 0.8, 0.8, 0.7, 0.7, 0.7, 0.7]
+    prefill_decode_interval: [32, 32, 32, 32, 32, 96, 96, 96, 96]
+    swa_prefix_tails: [2048, 2048, 2048, 2048, 2048, 1024, 1024, 1024, 1024]
+    graph_capture_batches:
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+
+per_case:
+  # One row per shape in grid order. Columns follow the TP and concurrency group.
+  mean_acceptance: [
+    3.71, 2.84, 2.88, 3.08, 3.03, 3.58, 2.80, 2.70, 2.94,  # 128k-1k/cold
+    3.44, 2.05, 2.84, 2.30, 2.82, 2.61, 2.82, 2.84, 2.40,  # 128k-1k/extend-512
+    2.57, 2.71, 3.10, 2.41, 2.87, 2.29, 2.83, 3.28, 2.37,  # 128k-1k/extend-1k
+    2.96, 2.50, 2.97, 2.31, 2.94, 2.86, 3.17, 3.04, 2.33,  # 128k-1k/extend-2k
+    2.92, 2.95, 3.30, 3.27, 3.54, 4.36, 3.16, 3.22, 3.42,  # 128k-2k/cold
+    3.65, 2.54, 3.19, 2.47, 2.65, 3.30, 2.58, 3.23, 2.31,  # 128k-2k/extend-512
+    3.06, 2.76, 3.11, 2.21, 3.28, 2.79, 3.65, 3.30, 2.39,  # 128k-2k/extend-1k
+    3.33, 2.95, 3.09, 2.39, 3.38, 2.83, 3.11, 3.37, 2.86,  # 128k-2k/extend-2k
+    2.79, 3.02, 2.71, 2.89, 2.95, 3.08, 2.61, 2.98, 2.90,  # 256k-1k/cold
+    3.16, 3.76, 3.24, 2.16, 3.02, 3.36, 2.81, 3.16, 2.52,  # 256k-1k/extend-512
+    3.31, 2.44, 2.99, 2.23, 3.14, 2.20, 2.57, 3.15, 2.32,  # 256k-1k/extend-1k
+    3.01, 2.85, 2.85, 2.17, 2.92, 3.33, 2.48, 2.83, 2.31,  # 256k-1k/extend-2k
+    3.16, 3.09, 2.77, 2.17, 3.01, 2.95, 2.40, 2.91, 2.33,  # 256k-1k/extend-4k
+    3.26, 3.52, 3.63, 3.81, 3.49, 3.44, 4.21, 3.13, 3.47,  # 256k-2k/cold
+    2.63, 3.22, 3.03, 2.21, 3.30, 3.01, 3.18, 3.23, 2.55,  # 256k-2k/extend-512
+    2.26, 2.62, 3.60, 2.30, 3.28, 1.84, 3.38, 3.50, 2.37,  # 256k-2k/extend-1k
+    2.51, 3.33, 3.60, 2.39, 3.33, 1.90, 3.12, 3.22, 2.42,  # 256k-2k/extend-2k
+    2.76, 2.31, 3.65, 2.29, 3.53, 2.95, 2.80, 3.34, 2.30,  # 256k-2k/extend-4k
+  ]

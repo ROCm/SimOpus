@@ -1,0 +1,166 @@
+# AgentX replay on SGLang 0.5.21.
+server:
+  server_args:
+    model_path: /work/model
+    tokenizer_path: /work/model
+    revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+    trust_remote_code: true
+    load_format: dummy
+    device: cpu
+    page_size: 256
+    context_length: 1048576
+    max_total_tokens: {param: max_total_tokens}
+    max_running_requests: {param: max_running_requests}
+    mem_fraction_static: {param: mem_fraction_static}
+    chunked_prefill_size: 16384
+    max_prefill_tokens: 16384
+    prefill_decode_interval: {param: prefill_decode_interval}
+    schedule_policy: {param: schedule_policy}
+    swa_prefix_tails: {param: swa_prefix_tails}
+    enable_decoder_swa_bounded_replay: true
+    disable_cuda_graph: true
+    speculative_algorithm: DSPARK
+    speculative_dspark_block_size: 5
+    speculative_draft_model_path: /work/model
+    speculative_draft_model_revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+    reasoning_parser: auto
+    tool_call_parser: auto
+    enable_metrics: true
+    watchdog_timeout: 3600
+    random_seed: 0
+  env:
+    SGLANG_DEFAULT_THINKING: '1'
+    SGLANG_DSV41_REASONING_EFFORT: high
+  simulation:
+    platform:
+      accelerator:
+        vendor: AMD
+        name: mi355x
+        hbm_capacity_gb: 288
+      num_device_per_node: {param: tp}
+    predictor:
+      name: simopus
+      database_mode: HYBRID
+      model_id: deepseek-ai/DeepSeek-V4.1-Flash
+      model_revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+      model_seed: 42
+      output_token_id: 35
+      native_analytic_model:
+        collective_latency_ms: 0.0
+        launch_latency_ms: 0.0
+        calibration: qualified_batch_launch_residual_v1
+        policy: dsv41_native_region_roofline_v5
+        schema_version: 2
+        tp_size: {param: tp}
+      native_capture_profile:
+        component_realization: global_worker_observer_excluded_v1
+        decode_graph_backend: full
+        fallback_policy: reject
+        full_forward_realization: dsv41_native_forward_v1
+        graph_batch_policy: pad_to_capture
+        graph_capture_batches: {param: graph_capture_batches}
+        kv_page_size: 256
+        runtime_compatibility_id: deepseek-v4.1-flash
+        schema_version: 1
+      repeated_points: mean
+      progress_kind: source_golden351
+      native_source_work_policy: native_region_golden351_decode_work_v1
+      prompt_kernel_source: sglang_chat
+    scheduler:
+      backend_name: sglang
+      backend_version: 0.5.21
+      tp_size: {param: tp}
+      cp_size: 1
+      dp_size: 1
+      ep_size: 1
+      pp_size: 1
+
+workload:
+  schemaVersion: '2.0'
+  random_seed: 42
+  benchmark_id: {param: benchmark_id}
+  benchmark:
+    scenario: agentx
+    models:
+      items:
+        - name: deepseek-ai/DeepSeek-V4.1-Flash
+    tokenizer:
+      name: deepseek-ai/DeepSeek-V4.1-Flash
+      revision: 5254448103b6254fc646dacbca1cbbf20e9216c1
+      trust_remote_code: true
+    endpoint:
+      url: http://127.0.0.1:30000
+      type: chat
+      streaming: true
+      timeout: 21600
+      use_server_token_count: true
+      extra:
+        ignore_eos: true
+    datasets:
+      - name: main
+        type: public
+        dataset: semianalysis_cc_traces_weka_062126
+        entries: 393
+        sampling: sequential
+        random_seed: 42
+        cache_bust:
+          target: first_turn_prefix
+        trace_idle_gap_cap_seconds: 300
+    phases:
+      - name: profiling
+        type: concurrency
+        timing_mode: agentic_replay
+        concurrency: {param: concurrency}
+        duration: 3600
+        grace_period: 30
+        agentic_warmup_grace_period: 1800
+        warmup_requests_per_lane: 10
+        trajectory_start_min_ratio: 0.25
+        trajectory_start_max_ratio: 0.75
+        failed_request_threshold: 0.1
+        system_idle_gap_cap_seconds: 10
+    artifacts:
+      records: [jsonl]
+      summary: [json]
+      slice_duration: 1.0
+    runtime:
+      ui: none
+      stats_interval: 30
+    gpu_telemetry:
+      enabled: false
+    server_metrics:
+      enabled: false
+    unsafe_override: false
+
+grid:
+  # Each position holds the server settings and benchmark ID for one replay.
+  - tp: [2, 2, 2, 2, 2, 4, 4, 4, 4]
+    concurrency: [1, 4, 8, 16, 32, 1, 2, 8, 16]
+    max_total_tokens: [
+      25499136, 24694016, 23150080, 37986560, 33239040, 58032128, 57999104, 55683072, 52591360,
+    ]
+    max_running_requests: [2, 8, 16, 32, 64, 2, 4, 16, 32]
+    mem_fraction_static: [0.7, 0.7, 0.7, 0.8, 0.8, 0.7, 0.7, 0.7, 0.7]
+    prefill_decode_interval: [192, 192, 192, 96, 32, 192, 192, 192, 96]
+    swa_prefix_tails: [128, 256, 512, 1024, 2048, 128, 128, 512, 1024]
+    graph_capture_batches:
+      - [1, 2]
+      - [1, 2, 3, 4, 5, 6, 7, 8]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+      - [1, 2]
+      - [1, 2, 3, 4]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
+      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+    schedule_policy: ["lpm", "lpm", "lpm", "fcfs", "fcfs", "lpm", "lpm", "lpm", "fcfs"]
+    benchmark_id:
+      - "af342ae329cc"  # C01
+      - "935668e5cc4f"  # C02
+      - "4f8d880a4040"  # C03
+      - "4b8b4d92f3af"  # C04
+      - "24a656c5a295"  # C05
+      - "3c0a24e6a43e"  # C07
+      - "38fe06817d17"  # C08
+      - "0ad3eb5c15e0"  # C09
+      - "9aa77593b441"  # C10
