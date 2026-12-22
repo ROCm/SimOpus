@@ -9,6 +9,20 @@ import re
 from simopus.utils.files import read_bounded_regular_file
 
 
+def _shard_name(value: object) -> str | None:
+    """Return the normalized filename for a shard inside the checkpoint root."""
+    if not isinstance(value, str) or not value or value.endswith(("/", "\\")):
+        return None
+    path = Path(value)
+    if (
+        path.is_absolute()
+        or path.parts != (path.name,)
+        or path.name in ("", ".", "..")
+    ):
+        return None
+    return path.name
+
+
 def indexed_shards(root: Path) -> tuple[int, list[str]]:
     """Count indexed shards and name missing or empty ones without reading weights."""
     index = root / "model.safetensors.index.json"
@@ -21,16 +35,14 @@ def indexed_shards(root: Path) -> tuple[int, list[str]]:
         )
     )
     weights = data.get("weight_map") if isinstance(data, dict) else None
-    if (
-        not isinstance(weights, dict)
-        or not weights
-        or not all(
-            isinstance(name, str) and name and Path(name).name == name
-            for name in weights.values()
-        )
-    ):
+    if not isinstance(weights, dict) or not weights:
         raise ValueError("empty or invalid weight_map")
-    shards = set(weights.values())
+    shards: set[str] = set()
+    for value in weights.values():
+        name = _shard_name(value)
+        if name is None:
+            raise ValueError("empty or invalid weight_map")
+        shards.add(name)
     missing = [
         name
         for name in sorted(shards)

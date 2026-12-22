@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from simopus.sdk.collector.checkpoints import ensure_weights, has_weights
+from simopus.sdk.collector.checkpoints import ensure_weights, has_weights, indexed_shards
 
 MODEL = "org/model"
 REVISION = "a" * 40
@@ -177,3 +177,48 @@ def test_incomplete_download_is_not_used(tmp_path, hub):
     client.snapshot_download = lambda **kwargs: str(tmp_path)
     with pytest.raises(ValueError, match="incomplete"):
         ensure_weights(MODEL, tmp_path)
+
+
+def test_indexed_shards_accepts_same_directory_dot_slash_prefix(tmp_path):
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "part-1.safetensors").write_bytes(b"first")
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps(
+            {
+                "weight_map": {
+                    "a": "./part-1.safetensors",
+                    "b": "part-1.safetensors",
+                    "c": "./part-2.safetensors",
+                }
+            }
+        )
+    )
+    assert indexed_shards(tmp_path) == (2, ["part-2.safetensors"])
+    assert not has_weights(tmp_path)
+
+    (tmp_path / "part-2.safetensors").write_bytes(b"second")
+    assert indexed_shards(tmp_path) == (2, [])
+    assert has_weights(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        "",
+        ".",
+        "..",
+        "./",
+        "./.",
+        "./..",
+        "../part.safetensors",
+        "sub/part.safetensors",
+        "/part.safetensors",
+        "part.safetensors/",
+    ],
+)
+def test_indexed_shards_rejects_entries_outside_checkpoint_root(tmp_path, bad_entry):
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": bad_entry}})
+    )
+    with pytest.raises(ValueError, match="empty or invalid weight_map"):
+        indexed_shards(tmp_path)
