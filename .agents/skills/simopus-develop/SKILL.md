@@ -14,7 +14,8 @@ Read [AGENTS.md](../../../AGENTS.md) and the [router](../simopus/SKILL.md); use
 
 1. Trace the public entry point through its owner and consumers. Read the relevant
    contract below and inspect concurrent work. Preserve unrelated changes; isolate
-   the task when the active checkout belongs to other work.
+   the task when the active checkout belongs to other work. Push
+   [temporary branches](../../../CONTRIBUTING.md#start-a-branch) to `ROCm/SimOpus` only for PRs.
 2. State the behavior, write scope, affected consumers and required evidence.
    A cross-component change needs agreed boundaries before dependent edits;
    a contained fix does not need a new framework or plan document.
@@ -249,6 +250,9 @@ their durable instructions change.
 Before merging, GitHub must be able to merge the PR into `main` without
 conflicts; a conflict-free branch need not be updated after `main` advances
 ([pull requests](../../../CONTRIBUTING.md#pull-requests)).
+
+When a PR merges or closes, verify [branch cleanup](../../../CONTRIBUTING.md#review-and-merge).
+Flag leftover branches for confirmation before deleting them.
 
 Finish with what changed, why, checks actually run, known limitations, the PR
 and owned-resource cleanup. Another contributor should be able to review the

@@ -24,6 +24,9 @@ git fetch origin
 git switch -c fix/prediction-output origin/main
 ```
 
+Keep experiments local or in a fork. Push a temporary branch to `ROCm/SimOpus`
+only to open a pull request.
+
 Use one branch per change. Choose a prefix for the work and a short,
 lowercase description with words separated by hyphens. The same rules apply
 to people and automated assistants. Keep tool and assistant names out of
@@ -37,7 +40,7 @@ branch names.
 | Refactoring | `refactor/recipe-loader` |
 | Continuous integration | `ci/basic-checks` |
 
-Reserve `release/*` for maintained versions. For a
+Only `main` and [`release/*`](#releases) are permanent. For a
 [backport](#backport-a-change-to-a-release-branch), branch from the target
 release and use `backport/<version>-<description>`.
 
@@ -203,7 +206,9 @@ conflict-free PR branch after `main` advances is optional.
    for that PR.
 4. Use **Squash and merge** to add one commit to the target branch. Explain
    what changed and why, and preserve contributor credit.
-   Delete the development branch after merging if it still exists.
+
+After a PR merges or closes without merging, delete its temporary remote
+branch once no open PR uses it. Preserve any work you still need first.
 
 By default, merging requires one approval. On `main` only, designated
 administrators may waive that approval when merging their own or another
@@ -212,9 +217,9 @@ satisfy any required checks.
 
 ### Backport a change to a release branch
 
-Land the change on `main` first. For a fix or documentation update that also
-applies to a maintained version, start a new branch from that version and
-apply the squash commit from `main`. For example, in a clone of
+Land the change on `main` first. If a maintained version needs the fix,
+start a branch from that version and apply the squash commit from `main`.
+For example, in a clone of
 `ROCm/SimOpus`, set `MAIN_COMMIT` to that commit's SHA and run the following.
 
 ```bash
@@ -231,10 +236,10 @@ leaves existing version tags in place.
 
 ## Releases
 
-Maintainers start a release series by creating a branch such as
-`release/0.1.0` from a selected commit on `main`. Backport independent fixes
-in separate PRs. Several backports can ship together in one patch release,
-such as `v0.1.1` from `release/0.1.0`.
+Maintainers decide when to cut a release branch such as `release/0.1.0`
+from a milestone on `main`. Continue development on `main`. Backport only
+necessary fixes, each in its own PR. Several backports can ship together
+in one patch release, such as `v0.1.1` from `release/0.1.0`.
 
 For each code release, check the version in [pyproject.toml](pyproject.toml),
 verify a clean install and run the relevant tests on the candidate commit.
