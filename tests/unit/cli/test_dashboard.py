@@ -102,6 +102,7 @@ def test_simulator_index_covers_every_expanded_case():
             document = case.workload
             assert document["benchmark_id"] == row["benchmark_id"]
             [phase] = document["benchmark"]["phases"]
+            assert row["case_id"] == f"tp{scheduler['tp_size']}_c{phase['concurrency']}"
             assert phase["concurrency"] == int(row["concurrency"])
             assert phase["duration"] == int(row["duration_seconds"]) == 3600
     assert not cases

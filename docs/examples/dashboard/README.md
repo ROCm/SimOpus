@@ -77,9 +77,11 @@ simopus simulator --run --recipe simulator/agentx.yaml \
   --perfdb-dir /perfdb --out /runs/agentx
 ```
 
-The nine attention-DP1 cases (C01–C05 and C07–C10) use SGLang 0.5.21 costs.
-The [AgentX recipe](../../../.github/config/simulator/agentx.yaml) pairs
-each benchmark ID with its concurrency, server limits and graph sizes.
+The nine attention-DP1 cases use SGLang 0.5.21 costs. Each AgentX case ID
+in the index matches a variant in the [AgentX recipe](../../../.github/config/simulator/agentx.yaml).
+For example, add `select: [tp2_c32, tp4_c1]` alongside `variants` to run
+TP2 at concurrency 32 and TP4 at concurrency 1. Each variant keeps its
+benchmark ID, server limits and graph sizes.
 Read `result/profile_export_aiperf.json` and `result/profile_export.jsonl`
 under each case directory.
 
