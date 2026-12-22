@@ -7,7 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from simopus.sdk.collector.checkpoints import ensure_weights, has_weights, indexed_shards
+from simopus.sdk.collector.checkpoints import (
+    ensure_weights,
+    has_weights,
+    indexed_shards,
+)
 
 MODEL = "org/model"
 REVISION = "a" * 40

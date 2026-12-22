@@ -14,11 +14,7 @@ def _shard_name(value: object) -> str | None:
     if not isinstance(value, str) or not value or value.endswith(("/", "\\")):
         return None
     path = Path(value)
-    if (
-        path.is_absolute()
-        or path.parts != (path.name,)
-        or path.name in ("", ".", "..")
-    ):
+    if path.is_absolute() or path.parts != (path.name,) or path.name in ("", ".", ".."):
         return None
     return path.name
 
