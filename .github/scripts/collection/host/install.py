@@ -176,7 +176,7 @@ def prepare_release(root, cfg, runtime):
         code.mkdir(parents=True)
         for folder in ("daemon", "shared", "agent"):
             for path in (SOURCE / folder).rglob("*"):
-                if path.suffix == ".py" or path.name == "LICENSE.Apache-2.0":
+                if path.suffix == ".py":
                     dest = code / path.relative_to(SOURCE)
                     dest.parent.mkdir(exist_ok=True, parents=True)
                     shutil.copyfile(path, dest)

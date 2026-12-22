@@ -301,7 +301,7 @@ def prepare(
         shutil.copyfile(
             HELPERS / "merge_release.py", root / "scripts/perfdb/merge_release.py"
         )
-        for filename in ("planner.py", "bridge.py", "LICENSE.Apache-2.0"):
+        for filename in ("planner.py", "bridge.py"):
             shutil.copyfile(HELPERS / filename, root / filename)
 
         def run(*args):
