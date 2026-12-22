@@ -9,15 +9,15 @@ select the recipes to run, schedule runners, execute predictions, or publish res
 
 from __future__ import annotations
 
-import itertools
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from simopus.utils.config_io import expand_ranges, grid_points, load_document
 from simopus.utils.validation import (
     require_bool,
     require_enum,
@@ -101,6 +101,7 @@ def _int_dimension(
     contract: str,
     *,
     allow_none: bool = False,
+    minimum: int = 1,
 ) -> tuple[int | None, ...]:
     raw = require_list(value, contract)
     parsed: list[int | None] = []
@@ -108,7 +109,7 @@ def _int_dimension(
         if item is None and allow_none:
             parsed.append(None)
         else:
-            parsed.append(require_int(item, contract, minimum=1))
+            parsed.append(require_int(item, contract, minimum=minimum))
     return _sorted(require_unique(parsed, contract))
 
 
@@ -363,6 +364,7 @@ class StaticSearchSpace:
                 "prefix_len",
             },
         )
+        data = expand_ranges(data)
         return cls(
             batch_size=tuple(
                 value
@@ -432,21 +434,14 @@ class StaticSearchSpace:
                 else (None,)
             ),
             prefix_len=(
-                _sorted(
-                    require_unique(
-                        tuple(
-                            require_int(
-                                value,
-                                "dashboard.search_space.static.prefix_len",
-                                minimum=0,
-                            )
-                            for value in require_list(
-                                data["prefix_len"],
-                                "dashboard.search_space.static.prefix_len",
-                            )
-                        ),
+                tuple(
+                    value
+                    for value in _int_dimension(
+                        data["prefix_len"],
                         "dashboard.search_space.static.prefix_len",
+                        minimum=0,
                     )
+                    if value is not None
                 )
                 if "prefix_len" in data
                 else (0,)
@@ -548,6 +543,7 @@ class DisaggSearchSpace:
             required=fields,
             optional={"exec_mode", *PHASE_EXEC_MODE_FIELDS},
         )
+        data = expand_ranges(data)
         optional_ints = {"prefill_moe_tp_size", "decode_moe_tp_size"}
         optional_strings = {"moe_distribution"}
         values: dict[str, Any] = {}
@@ -1170,14 +1166,8 @@ def _numbering_order(values: Sequence[Any]) -> list[Any]:
     )
 
 
-def _search_points(dimensions: Mapping[str, Sequence[Any]]) -> list[dict[str, Any]]:
-    """Return every combination of the search dimensions, the last one varying first."""
-    return [
-        dict(zip(dimensions, values))
-        for values in itertools.product(
-            *(_numbering_order(values) for values in dimensions.values())
-        )
-    ]
+def _search_points(dimensions: Mapping[str, Sequence[Any]]) -> Iterator[dict[str, Any]]:
+    return grid_points({k: _numbering_order(v) for k, v in dimensions.items()})
 
 
 def _make_case(
@@ -1296,13 +1286,7 @@ def expand_recipe(recipe: BenchmarkRecipe) -> ExpandedCaseSet:
 
 def load_benchmark_recipe(path: str | Path) -> BenchmarkRecipe:
     source = Path(path)
-    text = source.read_text(encoding="utf-8")
-    if source.suffix.lower() in {".yaml", ".yml"}:
-        import yaml
-
-        payload = yaml.safe_load(text)
-    else:
-        payload = json.loads(text)
+    payload = load_document(source)
     return BenchmarkRecipe.from_dict(
         require_mapping(payload, f"dashboard recipe {source}")
     )

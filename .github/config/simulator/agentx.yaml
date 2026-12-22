@@ -133,34 +133,89 @@ workload:
     unsafe_override: false
 
 grid:
-  # Each position holds the server settings and benchmark ID for one replay.
-  - tp: [2, 2, 2, 2, 2, 4, 4, 4, 4]
-    concurrency: [1, 4, 8, 16, 32, 1, 2, 8, 16]
-    max_total_tokens: [
-      25499136, 24694016, 23150080, 37986560, 33239040, 58032128, 57999104, 55683072, 52591360,
-    ]
-    max_running_requests: [2, 8, 16, 32, 64, 2, 4, 16, 32]
-    mem_fraction_static: [0.7, 0.7, 0.7, 0.8, 0.8, 0.7, 0.7, 0.7, 0.7]
-    prefill_decode_interval: [192, 192, 192, 96, 32, 192, 192, 192, 96]
-    swa_prefix_tails: [128, 256, 512, 1024, 2048, 128, 128, 512, 1024]
-    graph_capture_batches:
-      - [1, 2]
-      - [1, 2, 3, 4, 5, 6, 7, 8]
-      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
-      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
-      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
-      - [1, 2]
-      - [1, 2, 3, 4]
-      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
-      - [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
-    schedule_policy: ["lpm", "lpm", "lpm", "fcfs", "fcfs", "lpm", "lpm", "lpm", "fcfs"]
-    benchmark_id:
-      - "af342ae329cc"  # C01
-      - "935668e5cc4f"  # C02
-      - "4f8d880a4040"  # C03
-      - "4b8b4d92f3af"  # C04
-      - "24a656c5a295"  # C05
-      - "3c0a24e6a43e"  # C07
-      - "38fe06817d17"  # C08
-      - "0ad3eb5c15e0"  # C09
-      - "9aa77593b441"  # C10
+  - base:
+      mem_fraction_static: 0.7
+      prefill_decode_interval: 192
+      schedule_policy: "lpm"
+    # Optionally add select: [tp2_c4, tp2_c1] at this indentation.
+    variants:
+      tp2_c1:
+        tp: 2
+        concurrency: 1
+        max_total_tokens: 25499136
+        max_running_requests: 2
+        swa_prefix_tails: 128
+        graph_capture_batches: [1, 2]
+        benchmark_id: "af342ae329cc"
+      tp2_c4:
+        tp: 2
+        concurrency: 4
+        max_total_tokens: 24694016
+        max_running_requests: 8
+        swa_prefix_tails: 256
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8]
+        benchmark_id: "935668e5cc4f"
+      tp2_c8:
+        tp: 2
+        concurrency: 8
+        max_total_tokens: 23150080
+        max_running_requests: 16
+        swa_prefix_tails: 512
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
+        benchmark_id: "4f8d880a4040"
+      tp2_c16:
+        tp: 2
+        concurrency: 16
+        max_total_tokens: 37986560
+        max_running_requests: 32
+        mem_fraction_static: 0.8
+        prefill_decode_interval: 96
+        swa_prefix_tails: 1024
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+        schedule_policy: "fcfs"
+        benchmark_id: "4b8b4d92f3af"
+      tp2_c32:
+        tp: 2
+        concurrency: 32
+        max_total_tokens: 33239040
+        max_running_requests: 64
+        mem_fraction_static: 0.8
+        prefill_decode_interval: 32
+        swa_prefix_tails: 2048
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64]
+        schedule_policy: "fcfs"
+        benchmark_id: "24a656c5a295"
+      tp4_c1:
+        tp: 4
+        concurrency: 1
+        max_total_tokens: 58032128
+        max_running_requests: 2
+        swa_prefix_tails: 128
+        graph_capture_batches: [1, 2]
+        benchmark_id: "3c0a24e6a43e"
+      tp4_c2:
+        tp: 4
+        concurrency: 2
+        max_total_tokens: 57999104
+        max_running_requests: 4
+        swa_prefix_tails: 128
+        graph_capture_batches: [1, 2, 3, 4]
+        benchmark_id: "38fe06817d17"
+      tp4_c8:
+        tp: 4
+        concurrency: 8
+        max_total_tokens: 55683072
+        max_running_requests: 16
+        swa_prefix_tails: 512
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
+        benchmark_id: "0ad3eb5c15e0"
+      tp4_c16:
+        tp: 4
+        concurrency: 16
+        max_total_tokens: 52591360
+        max_running_requests: 32
+        prefill_decode_interval: 96
+        swa_prefix_tails: 1024
+        graph_capture_batches: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
+        schedule_policy: "fcfs"
+        benchmark_id: "9aa77593b441"

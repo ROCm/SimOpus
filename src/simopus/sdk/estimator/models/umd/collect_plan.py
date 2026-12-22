@@ -64,6 +64,7 @@ from simopus.sdk.perfdb.op_registry import (
     graph_to_dispatch,
     non_collected_graph_ops,
 )
+from simopus.utils.config_io import grid_points
 
 # Non-op-graph ops the estimator still needs collected for this platform (UMD §7.2): these
 # are not produced by any model's op-graph (no symbolic shape sweep) but every registered
@@ -310,16 +311,6 @@ def _missing_axes(
     if referenced & {"S", "E", "T"} and not {"S", "E"} & set(grid):
         missing.append("S or E")
     return missing
-
-
-def _iter_points(
-    grid: Mapping[str, Sequence[int | str]], scan_vars: Sequence[str]
-) -> Iterable[dict[str, int | str]]:
-    if not scan_vars:
-        yield {}
-        return
-    for combo in product(*(grid[v] for v in scan_vars)):
-        yield dict(zip(scan_vars, combo))
 
 
 # --- generator -----------------------------------------------------------------------
@@ -599,7 +590,7 @@ def generate_collect_plan(
                 )
             points: Iterable[Mapping[str, Any]] = (
                 not explicit_grid and get_worker_scan_points(entry.family, phase)
-            ) or _iter_points(grid, scan_vars[phase])
+            ) or grid_points({k: grid[k] for k in scan_vars[phase]})
             if (
                 not explicit_grid
                 and nodes is op_graph.prefill
@@ -640,7 +631,7 @@ def generate_collect_plan(
         if prompts and "prefill" in phases:
             if explicit_grid:
                 # A grid names its prompts with its prefill points.
-                prompts = _iter_points(grid, scan_vars["prefill"])
+                prompts = grid_points({k: grid[k] for k in scan_vars["prefill"]})
             for point in prompts:
                 # B prompts of S tokens each, however they reach the server.
                 env = bind_runtime_point(desc, point)

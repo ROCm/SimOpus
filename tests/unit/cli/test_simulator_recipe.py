@@ -8,8 +8,9 @@ import sqlite3
 import pytest
 
 from simopus.cli import main
-from simopus.cli.simulator.recipe import expand_recipe
+from simopus.cli.simulator.configuration import expand_recipe
 from simopus.cli.simulator.runtime import session
+from simopus.utils.config_io import load_config_mapping
 
 
 @pytest.fixture
@@ -50,10 +51,22 @@ def test_recipe_combines_groups_and_links_columns(recipe, capsys):
     ]
 
 
+def test_mapping_grid_crosses_each_axis_in_declaration_order(recipe):
+    recipe.write_text(recipe.read_text().replace("  - ", "    "))
+    assert [case.parameters for case in expand_recipe(recipe)] == [
+        {"isl": isl, "tp": tp, "concurrency": c}
+        for isl in (512, 1024)
+        for tp in (2, 4)
+        for c in (1, 8)
+    ]
+
+
 @pytest.mark.parametrize(
     ("old", "new", "error"),
     [
         ("step: 512", "step: 0", "integer range"),
+        ("step: 512", "step: true", "integer range"),
+        ("stop: 1536", "stop: 99999999999999999999999999", "maximum"),
         ("[1, 8]", "[1]", "equal length"),
         ("[1, 8]", "[]", "nonempty"),
         ("param: isl", "param: missing", "unknown Simulator parameter"),
@@ -172,3 +185,99 @@ def test_failed_case_stops_the_grid_and_preserves_completed_runs(
     assert started == ["case-000001", "case-000002"]
     assert (output / started[0] / "run.json").is_file()
     assert not (output / "run.json").exists()
+
+
+CONFIG = Path(__file__).resolve().parents[3] / ".github/config/simulator"
+
+
+def _recipe(tmp_path, document):
+    path = tmp_path / "recipe.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("suite", ["fixed", "agentx"])
+def test_reverse_axes_and_keep_original_inputs(tmp_path, suite):
+    source = CONFIG / f"{suite}.yaml"
+    old = expand_recipe(source)
+    doc = load_config_mapping(source)
+    for group in doc["grid"]:
+        group["select"] = list(reversed(group["variants"]))
+    cases = expand_recipe(_recipe(tmp_path, doc))
+    assert [(x.server, x.workload) for x in cases] == [
+        (x.server, x.workload) for x in reversed(old)
+    ]
+
+
+def test_fixed_subset_in_another_order(tmp_path):
+    doc = load_config_mapping(CONFIG / "fixed.yaml")
+    shapes, deployments = doc["grid"]
+    shapes["select"] = ["128k_1k_cold"]
+    deployments["select"] = ["tp2_c4", "tp2_c1"]
+    cases = expand_recipe(_recipe(tmp_path, doc))
+    assert [
+        (
+            x.workload["fixed_length"]["concurrency"],
+            x.settings[1]["predictor"]["mean_acceptance"],
+        )
+        for x in cases
+    ] == [(4, 2.84), (1, 3.71)]
+
+
+def test_agentx_subset_keeps_its_benchmark_and_list(tmp_path):
+    doc = load_config_mapping(CONFIG / "agentx.yaml")
+    doc["grid"][0]["select"] = ["tp2_c4"]
+    (case,) = expand_recipe(_recipe(tmp_path, doc))
+    assert case.workload["benchmark_id"] == "935668e5cc4f"
+    assert case.workload["benchmark"]["phases"][0]["concurrency"] == 4
+    assert case.parameters["graph_capture_batches"] == list(range(1, 9))
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("new-point", "missing mean_acceptance"),
+        ("missing-cell", "missing mean_acceptance"),
+        ("duplicate", "duplicate mean_acceptance"),
+        ("incomplete", "invalid row width"),
+        ("unknown", "known variant names"),
+        ("positional", "keyed table"),
+        ("repeat", "duplicate grid combination"),
+        ("typo", "inconsistent parameters"),
+    ],
+)
+def test_invalid_selection_fails_before_start(tmp_path, capsys, fault, reason):
+    doc = load_config_mapping(CONFIG / "fixed.yaml")
+    table = doc["per_case"]["mean_acceptance"]
+    deployments = doc["grid"][1]
+    if fault == "new-point":
+        deployments["variants"]["tp2_c4"]["concurrency"] = 3
+    elif fault == "missing-cell":
+        table["data"][0][3] = None
+    elif fault == "duplicate":
+        table["header"][0] = table["header"][1]
+    elif fault == "incomplete":
+        table["data"][0].pop()
+    elif fault == "unknown":
+        deployments["select"] = ["invalid"]
+    elif fault == "positional":
+        doc["per_case"]["mean_acceptance"] = [3] * 162
+    elif fault == "repeat":
+        deployments["select"] = ["tp2_c1", "tp2_c1"]
+    elif fault == "typo":
+        deployments["variants"]["tp2_c4"]["concurency"] = 3
+    path = _recipe(tmp_path, doc)
+    output = tmp_path / "run"
+    assert (
+        main(["simulator", "--run", "--recipe", str(path), "--out", str(output)]) == 1
+    )
+    assert reason in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("value", [0, 7, True, "3.71"])
+def test_invalid_acceptance_fails_before_start(tmp_path, value):
+    doc = load_config_mapping(CONFIG / "fixed.yaml")
+    doc["per_case"]["mean_acceptance"]["data"][0][3] = value
+    with pytest.raises(ValueError, match="case-000001: mean_acceptance must"):
+        expand_recipe(_recipe(tmp_path, doc))

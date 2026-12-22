@@ -57,9 +57,12 @@ simopus simulator --run --recipe simulator/fixed.yaml \
 The [Fixed recipe](../../../.github/config/simulator/fixed.yaml) combines
 18 input, output and prefix settings with nine deployments using SGLang
 0.5.22 costs. The 36 cold cases disable radix caching. For the 126 cached
-cases, the input length includes the prefix. The `per_case` table preserves
-each measured `mean_acceptance` in grid order. Keep those values aligned
-when changing the grid. Find the ten formal waves under `formal` in each
+cases, the input length includes the prefix. The `per_case` table matches
+each measured `mean_acceptance` by input, output and prefix lengths, TP and
+concurrency. To run only two deployments per shape, add
+`select: [tp2_c4, tp2_c1]` alongside the second group's `variants`.
+The case directories follow the selection order. The CSV index describes
+the full default order. Find the ten formal waves under `formal` in each
 `case-*/result/result.json`.
 
 ### AgentX

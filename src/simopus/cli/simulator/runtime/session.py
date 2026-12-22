@@ -25,8 +25,11 @@ import sys
 import time
 
 from simopus.cli.common import UsageError
-from simopus.cli.simulator.configuration import server_configuration
-from simopus.cli.simulator.recipe import Case, expand_recipe
+from simopus.cli.simulator.configuration import (
+    Case,
+    expand_recipe,
+    server_configuration,
+)
 from simopus.cli.simulator.runtime import fixed_length
 from simopus.cli.simulator.runtime.processes import (
     child,
