@@ -17,6 +17,8 @@ must stay thin and defer to it.
 - [`docs/roadmap/README.md`](docs/roadmap/README.md) summarizes future development directions;
   individual delivery plans belong in issues and PRs.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) owns contribution and review requirements.
+  Follow its [branch rules](CONTRIBUTING.md#start-a-branch) and leave
+  [release decisions](CONTRIBUTING.md#releases) to maintainers.
 - The [writing guide](docs/developer/documentation.md) owns writing, publication and data
   placement. SimOpus design and user documentation are English-only.
 
