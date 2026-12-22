@@ -703,12 +703,31 @@ the operator CLI. A `collection-wait` job holds its runner until the collection 
 The three controls and the Dashboard merge share the `collection-short`
 pool. Restrict access to both pools.
 
-The [environment variable reference](../../../docs/developer/reference/environment-variables.md#collection-daemon)
-lists each `SIMOPUS_COLLECTION_*` variable, its purpose and its default.
-Other variables used during collection are listed below.
-
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `SIMOPUS_COLLECTION_SOCKET` | Unset. The collector runs locally and the daemon client uses `/run/collection-daemon/daemon.sock` | Unix socket for the daemon client. `--socket` takes precedence. Setting this variable routes [`simopus collector --run`](../../../docs/user/reference/cli.md#collection-through-a-collection-daemon) through the daemon |
+| `SIMOPUS_COLLECTION_SITE` | The daemon chooses | Site alias for a `collector-run` request |
+| `SIMOPUS_COLLECTION_GPU` | Site GPU model | GPU model to measure |
+| `SIMOPUS_COLLECTION_FRAMEWORK` | Site framework version | Framework version to measure |
+| `SIMOPUS_COLLECTION_IMAGE` | Site image | Container image to use for measurement |
+| `SIMOPUS_COLLECTION_CPUS` | Site setting | CPUs requested per site task |
+| `SIMOPUS_COLLECTION_MEM` | Site setting | Memory requested per site job |
+| `SIMOPUS_COLLECTION_MINUTES` | Site setting | Time limit in minutes for each site job |
+| `SIMOPUS_COLLECTION_RETRIES` | Daemon setting, initially 1 | Automatic retries per task |
+| `SIMOPUS_COLLECTION_WAIT_SECONDS` | No deadline. `collect.yml` sets 428400 seconds | How long `collector-run` waits before returning exit code 75 while the daemon continues |
+| `SIMOPUS_COLLECTION_IN_CONFIG` | `collect.yml` input `config`, empty for a plan | Repository-relative job configuration path passed to the workflow steps |
+| `SIMOPUS_COLLECTION_IN_PLAN` | `collect.yml` input `plan`, empty for a configuration | Repository-relative path to a complete JSON plan |
+| `SIMOPUS_COLLECTION_IN_RUNNER` | `collect.yml` input `runner`, normally `collection-wait` | Runner label included in the workflow artifact identity |
+| `SIMOPUS_COLLECTION_RESULT` | Fresh directory created by the workflow | Working directory for the collection result or Dashboard merge |
+| `SIMOPUS_COLLECTION_ARTIFACT` | Set by `collect.yml` | Name of the uploaded collection artifact for the run summary |
+| `SIMOPUS_COLLECTION_ARTIFACT_URL` | Set by the upload step | Download link for the collection or merged Dashboard artifact in the run summary |
+| `SIMOPUS_COLLECTION_DEVICES` | Empty unless the site launcher supplies them | Comma-separated device paths allocated to the Slurm worker |
+| `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | 1 | Number of workers hashing model files, from 1 to 32 and limited by CPU affinity |
+| `SIMOPUS_COLLECTION_TIMEOUT` | 1800 | Isolation deadline in seconds passed to the offline builder and merger |
+| `SIMOPUS_COLLECTION_SOURCE` | Unset | Full Git checkout used by the offline integration tests to build a pinned revision |
+| `SIMOPUS_COLLECTION_TEST_DEVICES` | Requested count with a minimum of 1 for split jobs, otherwise unset | Simulated GPU count for split jobs in the CPU test fixture |
+| `SIMOPUS_COLLECTION_TEST_FRAMEWORK` | Version from the test bundle | Framework version reported by the CPU test fixture |
+| `SIMOPUS_COLLECTION_TEST_SAMPLE_MS` | 1 | Simulated sample duration in milliseconds. The test value `partial` marks one point unsupported |
 | `SIMOPUS_PERFDB_DIR` | `/collection-agent/work` in the worker | Attempt database directory. Builder and merger use the bundle root. `collector-run` delivers there when its command names no directory |
 | `SIMOPUS_SCRATCH_DIR`, `SIMOPUS_CACHE_DIR` | `/tmp/pc/s`, `/tmp/pc/c` | Worker scratch and cache directories |
 | `PATH`, `HOME`, `USER`, `LOGNAME` | Host values if present | Detached worker search path and account context |

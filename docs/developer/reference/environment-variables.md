@@ -15,7 +15,6 @@ the module the variable belongs to:
 | `PERFDB` | [PerfDB](#perfdb) |
 | `ESTIMATOR` | [Estimator](#estimator), with the model configurations |
 | `IMAGE` | [The build of the SimOpus image](#image), `docker/` |
-| `COLLECTION` | [The Collection Daemon](#collection-daemon), `.github/scripts/collection/` |
 
 The [directories](#directories) that every module shares belong to no module, and are
 named `SIMOPUS_<NAME>_DIR`.
@@ -60,39 +59,6 @@ initialized seed has no measured runs.
 | --- | --- | --- |
 | `SIMOPUS_IMAGE_SOURCE_COMMIT` | `docker/build_image.py` passes the full Git commit ID from `git rev-parse HEAD`. The wheel records it as `source_revision` and uses its first eight characters in the development [package version](../../user/reference/cli.md#version). Collection records the full ID in `invocation.source_revision`. | A direct Docker build that omits this argument records no commit. |
 | `SIMOPUS_IMAGE_WHEELS` | An argument of `docker/Dockerfile.inferencex`: the image that holds the `simopus` wheel in `/dist`, which [the InferenceX image](../../../docker/README.md#the-inferencex-image) installs. `docker/build_image.py --runtime inferencex` builds the stage `wheel` of `docker/Dockerfile` under the name `<tag>-wheel` and passes that name. | None: the Dockerfile requires the argument. |
-
-## Collection Daemon
-
-The client uses the socket and request settings below. The
-[collection workflows](../../../.github/scripts/collection/README.md#workflows-and-environment),
-site launcher, isolation commands and offline tests set the remaining variables
-for their own steps or child processes.
-
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `SIMOPUS_COLLECTION_SOCKET` | Unix socket for the daemon client. `--socket` takes precedence. Setting this variable routes [`simopus collector --run`](../../user/reference/cli.md#collection-through-a-collection-daemon) through the daemon | Unset. The collector runs locally and the daemon client uses `/run/collection-daemon/daemon.sock` |
-| `SIMOPUS_COLLECTION_SITE` | Site alias for a `collector-run` request | The daemon chooses |
-| `SIMOPUS_COLLECTION_GPU` | GPU model to measure | Site GPU model |
-| `SIMOPUS_COLLECTION_FRAMEWORK` | Framework version to measure | Site framework version |
-| `SIMOPUS_COLLECTION_IMAGE` | Container image to use for measurement | Site image |
-| `SIMOPUS_COLLECTION_CPUS` | CPUs requested per site task | Site setting |
-| `SIMOPUS_COLLECTION_MEM` | Memory requested per site job | Site setting |
-| `SIMOPUS_COLLECTION_MINUTES` | Time limit in minutes for each site job | Site setting |
-| `SIMOPUS_COLLECTION_RETRIES` | Automatic retries per task | Daemon setting, initially 1 |
-| `SIMOPUS_COLLECTION_WAIT_SECONDS` | How long `collector-run` waits before returning exit code 75 while the daemon continues | No deadline. `collect.yml` sets 428400 seconds |
-| `SIMOPUS_COLLECTION_IN_CONFIG` | Repository-relative job configuration path passed to the workflow steps | `collect.yml` input `config`, empty for a plan |
-| `SIMOPUS_COLLECTION_IN_PLAN` | Repository-relative path to a complete JSON plan | `collect.yml` input `plan`, empty for a configuration |
-| `SIMOPUS_COLLECTION_IN_RUNNER` | Runner label included in the workflow artifact identity | `collect.yml` input `runner`, normally `collection-wait` |
-| `SIMOPUS_COLLECTION_RESULT` | Working directory for the collection result or Dashboard merge | Fresh directory created by the workflow |
-| `SIMOPUS_COLLECTION_ARTIFACT` | Name of the uploaded collection artifact for the run summary | Set by `collect.yml` |
-| `SIMOPUS_COLLECTION_ARTIFACT_URL` | Download link for the collection or merged Dashboard artifact in the run summary | Set by the upload step |
-| `SIMOPUS_COLLECTION_DEVICES` | Comma-separated device paths allocated to the Slurm worker | Empty unless the site launcher supplies them |
-| `SIMOPUS_COLLECTION_MODEL_HASH_WORKERS` | Number of workers hashing model files, from 1 to 32 and limited by CPU affinity | 1 |
-| `SIMOPUS_COLLECTION_TIMEOUT` | Isolation deadline in seconds passed to the offline builder and merger | 1800 |
-| `SIMOPUS_COLLECTION_SOURCE` | Full Git checkout used by the offline integration tests to build a pinned revision | Unset |
-| `SIMOPUS_COLLECTION_TEST_DEVICES` | Simulated GPU count for split jobs in the CPU test fixture | Requested count with a minimum of 1 for split jobs, otherwise unset |
-| `SIMOPUS_COLLECTION_TEST_FRAMEWORK` | Framework version reported by the CPU test fixture | Version from the test bundle |
-| `SIMOPUS_COLLECTION_TEST_SAMPLE_MS` | Simulated sample duration in milliseconds. The test value `partial` marks one point unsupported | 1 |
 
 ## Retired names
 
