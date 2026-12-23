@@ -80,6 +80,8 @@ descriptions store integer hardware peaks. `gpu.matrix_flops_per_second` counts 
 matrix operations per second at each precision a model computes in, under the dtype
 words of a model configuration: `bf16` (BF16 or FP16), `fp8` (OCP FP8 without
 structured sparsity), `fp4` (OCP MXFP4) and `fp32` (single precision).
+The MI325X description gives BF16 and FP32 rates. Its CDNA 3 FP8 format is
+FNUZ, so the description omits the OCP FP8 rate. It also omits MXFP4.
 `gpu.vector_flops_per_second` counts vector operations per second, the rate of the
 arithmetic that is not a matrix product: the architecture white papers publish one
 figure for FP32 and FP16 vectors, and a GPU without a published figure holds no such
@@ -94,7 +96,7 @@ one link to each peer, and its description also holds the rate of one GPU pair a
 prefill worker to a decode worker reads (`estimate_pd_kv_transfer_ms`).
 `node.num_gpus_per_node` counts the
 GPUs the link connects, which hold a tensor-parallel group: the 8 GPUs of an
-MI350-series node. `SystemSpec`
+MI325X or MI350-series node. `SystemSpec`
 reads these facts for the [estimates](#the-estimate-of-an-operation) and refuses a
 description without the fact it reads.
 To update an older PerfDB, read the shipped descriptions from a new PerfDB with
@@ -227,7 +229,7 @@ by run id. Outside the database a run is named by the time its collection starte
 | Run status | Meaning | Read by predictions |
 | --- | --- | --- |
 | `running` | Registered and not ended | No |
-| `completed` | Ended with its stack recorded | Yes |
+| `completed` | Ended with its stack recorded, including runs with partial coverage or no measurements | Yes |
 | `failed` | Stopped by an error; rows stored before the failure stay | No |
 
 Every run records the stack its workers probed (`store.set_run_stack`) before
@@ -753,6 +755,8 @@ A completed run that holds rows of `deepseek-v4.1-flash/dspark_segments` is a **
 A prediction names no native run. The rows of every native run among the runs it reads
 answer a query: where several of them measured one point, the run that ended last answers
 ([coordinates of a work](../reference/native-segment-costs.md#coordinates-of-a-work-and-the-lookup)).
+Exact reads preserve a recorded zero. Analytical scaling uses positive timings
+as anchors.
 
 The engine set-up of a run is in the run-level columns of its rows. Besides the TP
 size a prediction reads two of them, the acceptance law and whether the attention

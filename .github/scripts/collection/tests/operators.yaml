@@ -1,0 +1,17 @@
+schema_version: 3
+description: Three standalone operator sweeps that the Daemon runs as a task for each GPU count
+collect:
+  gemm:
+    op: gemm
+    grid: {m: [1, 128], n: [4096], k: [4096], quant: [bfloat16]}
+  ffn:
+    op: ffn_block
+    grid:
+      num_tokens: [16, 64]
+      hidden_size: [4096]
+      intermediate_size: [8192]
+      tp_size: [1]
+      quant: [bfloat16]
+  allreduce:
+    op: allreduce
+    grid: {tensor_dtype: [bfloat16], tp_size: [2], size_bytes: [1048576, 4194304]}

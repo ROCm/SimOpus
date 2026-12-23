@@ -186,8 +186,9 @@ row names a point that prediction queries: operation, shape, kernel source and
 execution mode. See
 [from collection to prediction](../../../user/collector-guide.md#from-collection-to-prediction).
 
-Without a `checkpoint` the collection is refused before anything is stored:
-SimOpus downloads no weights.
+Without a `checkpoint`, a local `trace_decode` collection checks the Hub
+cache and can [download Kimi-K3](../../../user/reference/collect-jobs.md#checkpoint-resolution).
+The dry run only checks local files.
 
 ## Read the collected data
 

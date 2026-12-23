@@ -199,7 +199,7 @@ optional host plotting environment; it is not a new measurement. The
 Follow the [collection guide](../../../docs/user/collector-guide.md#first-collection)
 and run inside the collector container with the selected GPUs visible and an
 existing writable PerfDB mounted. The image page owns preparation for a new
-host directory. Collection never creates a database or downloads weights.
+host directory. Collection never creates a database. A dry run never downloads weights.
 
 ```bash
 simopus collector --list
@@ -221,7 +221,8 @@ the container supplies the visible GPUs and installed software versions. Declare
 an exact source build or operator library version on the executing host with
 `--framework-build` or `--operator-library`. Authored grids add
 no default points. Rank parallelism differs from independent collection workers.
-Weights required by a job must already be mounted at the path it names.
+Only tasks that read trained weights can fetch a missing checkpoint. Keep
+configuration and tokenizer inputs local. See [checkpoint resolution](../../../docs/user/reference/collect-jobs.md#checkpoint-resolution).
 
 To retain and repeat a complete plan in the matching collector environment:
 
@@ -253,8 +254,10 @@ Keep the printed run IDs and start times: a recipe names a run by the minute it
 started (`collected_at`). `run`, `invocation`,
 `run_worker`, `run_gpu_check` and `collection_<row>` hold the stored facts;
 `open_runs` reads selected completed runs. Each Collection defines its statistic.
-Check row counts and logs: an unsupported point may be skipped without failing
-the run. GPU checks record observations and do not stop work on a busy GPU.
+Check row counts and logs. A completed run can hold fewer rows than its plan
+describes when the stack could not execute some inputs. Timing warnings describe
+the rows the run stored. GPU checks record observations and do not stop work
+on a busy GPU.
 
 The [inspection procedure](../../../docs/user/collector-guide.md#what-a-run-stores)
 and [runbook](../../../docs/developer/runbooks/standard-collection.md) own queries,

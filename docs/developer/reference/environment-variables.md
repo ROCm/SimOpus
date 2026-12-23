@@ -79,6 +79,10 @@ reads and no other software defines is named `SIMOPUS_<MODULE>_<NAME>`.
 | SGLang | `SGLANG_USE_AITER`, `SGLANG_DEFAULT_THINKING`, `SGLANG_DSV41_REASONING_EFFORT` |
 | AITER | `AITER_JIT_DIR` |
 
+A local collection that [needs trained weights](../../user/reference/collect-jobs.md#checkpoint-resolution)
+uses the Hugging Face Hub client's cache and saved credentials. A daemon
+site can use its own isolated client. Keep credentials out of job inputs.
+
 SimOpus sets variables of other software in these places; each owner lists them:
 
 - The SimOpus image sets defaults for every container process, such as `SGLANG_USE_AITER`

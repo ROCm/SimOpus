@@ -212,6 +212,11 @@ the GPU or the framework release differs from the one it was written for. Replay
 checks the build declared for the current execution or the installed distribution,
 including when the original plan was generated with an explicit build.
 
+A new PerfDB describes the MI325X for standalone operator jobs such as a BF16
+GEMM sweep. Use an SGLang build for that GPU. The Collector records the GPU as
+`mi325x`. For an existing database, see [GPU metadata](../../developer/architecture/perfdb.md#metadata).
+Model jobs still require a matching entry in the [support registry](#collector---list).
+
 The work is first routed to Collections, as
 [collection planning](api.md#collection-planning) describes; work
 that the `collections` of a model entry exclude does not have to be supplied
@@ -285,13 +290,27 @@ each worker process of a run executes is a row of the table `run_worker`.
 A job file that holds an unknown key is refused with the path of the key.
 
 The operator starts the container, and `HIP_VISIBLE_DEVICES` selects its GPUs by
-index. A Collection that reads the checkpoint of its model, its trained
-weights or its tokenizer, takes the directory from the
-[`checkpoint`](collect-jobs.md#entries) of its model entry; SimOpus downloads
-nothing.
+index. The Collector [resolves checkpoints](collect-jobs.md#checkpoint-resolution)
+before execution. Only a task that loads trained weights can trigger a Hub
+download. A dry run, tokenizer or configuration lookup stays local.
 
 A prediction reads the `completed` runs its recipe names; see
 [from collection to prediction](../collector-guide.md#from-collection-to-prediction).
+
+### Collection through a Collection Daemon
+
+Where `SIMOPUS_COLLECTION_SOCKET` names the socket of a
+[Collection Daemon](../../../.github/scripts/collection/README.md#collecting-through-simopus-collector---run)
+and the Daemon's client, `collection-daemon`, is on the search path,
+`collector --run` gives its collection to the Daemon. The Daemon collects the job
+on the sites it schedules, in place of this machine. The command waits, leaves the
+result in the PerfDB directory and ends with the exit status of the client. The
+directory holds a PerfDB without runs, or no PerfDB: the result takes its place.
+The command then takes `--config` or `--plan`, and the PerfDB directory from
+`--perfdb-dir` or `SIMOPUS_PERFDB_DIR`; the client refuses every other option. A
+dry run and `--help` are answered on this machine.
+Without the variable, and when no Daemon answers, the command collects on this
+machine.
 
 ### Dry run
 

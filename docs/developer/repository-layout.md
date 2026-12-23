@@ -74,7 +74,7 @@ Collection of a run in a process of its own, and it is not another public
 collection workflow.
 
 The initialization data, `sdk/perfdb/schema/initial_data.sql`, holds the rows a
-new PerfDB starts with: the MI350X and MI355X hardware descriptions and the
+new PerfDB starts with: the MI325X, MI350X and MI355X hardware descriptions and the
 operation registry with its dispatch rows. A process reads them from the `gpu`
 and registry tables of the PerfDB it works with. The
 readers of the DSpark rows, and the runtime definitions the DeepSeek V4.1 Flash

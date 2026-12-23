@@ -1,0 +1,11 @@
+# Collect the standalone GEMM sweep of the job file below.
+name: collect-gemm
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    uses: ./.github/workflows/collect.yml
+    with:
+      config: .github/scripts/collection/jobs/gemm.yaml

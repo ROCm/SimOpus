@@ -4,7 +4,14 @@
 -- This file is the source of these rows: edit it to change what a new PerfDB holds.
 -- The tables come parents first. JSON values are written as compact JSON text.
 
--- The product pages (fetched 2026-12-08) give the peak dense matrix rates (BF16, OCP FP8 without structured sparsity,
+-- The MI325X data sheet gives dense BF16 (1307.4 TFLOP/s), FP32 matrix and vector
+-- (163.4 TFLOP/s), 6 TB/s HBM and seven peer links on the eight-GPU baseboard.
+-- Each link carries 128 GB/s bidirectionally, or 64 GB/s each way (448 GB/s per GPU).
+-- https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/instinct-mi325x-datasheet.pdf
+-- ROCm lists 256 GiB of VRAM. CDNA 3 has FNUZ FP8, so it has no OCP FP8 or MXFP4 peak here.
+-- https://rocm.docs.amd.com/en/docs-7.2.0/reference/gpu-arch-specs.html
+-- https://rocm.docs.amd.com/en/docs-7.2.0/reference/precision-support.html
+-- The MI350 series product pages (fetched 2026-12-08) give the peak dense matrix rates (BF16, OCP FP8 without structured sparsity,
 -- MXFP4, and FP32), the HBM rate and the 7 Infinity Fabric links of a GPU, one to each peer of its node.
 -- MI350X: 2.3 / 4.6 / 9.2 PFLOP/s, FP32 144.2 TFLOP/s, 8 TB/s. https://www.amd.com/en/products/accelerators/instinct/mi350/mi350x.html
 -- MI355X: 2.5 / 5 / 10.1 PFLOP/s, FP32 157.3 TFLOP/s, 8 TB/s. https://www.amd.com/en/products/accelerators/instinct/mi350/mi355x.html
@@ -14,6 +21,7 @@
 -- at FP16 and half of it at FP64: "FP32 VECTOR" and "FP16 VECTOR" 144.2 TFLOP/s for MI350X and 157.3 TFLOP/s for MI355X.
 -- https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/white-papers/amd-cdna-4-architecture-whitepaper.pdf
 INSERT INTO gpu (name, description) VALUES
+  ('mi325x', '{"gpu":{"hbm_bandwidth_bytes_per_second":6000000000000,"hbm_capacity_bytes":274877906944,"matrix_flops_per_second":{"bf16":1307400000000000,"fp32":163400000000000},"name":"mi325x","vector_flops_per_second":163400000000000},"node":{"intra_node_link":"xgmi","num_gpus_per_node":8,"xgmi_bandwidth_bytes_per_second":64000000000,"xgmi_gpu_bandwidth_bytes_per_second":448000000000}}'),
   ('mi350x', '{"gpu":{"hbm_bandwidth_bytes_per_second":8000000000000,"hbm_capacity_bytes":309237645312,"matrix_flops_per_second":{"bf16":2300000000000000,"fp32":144200000000000,"fp4":9200000000000000,"fp8":4600000000000000},"name":"mi350x","vector_flops_per_second":144200000000000},"node":{"intra_node_link":"xgmi","num_gpus_per_node":8,"xgmi_bandwidth_bytes_per_second":72000000000,"xgmi_gpu_bandwidth_bytes_per_second":504000000000}}'),
   ('mi355x', '{"gpu":{"hbm_bandwidth_bytes_per_second":8000000000000,"hbm_capacity_bytes":309237645312,"matrix_flops_per_second":{"bf16":2500000000000000,"fp32":157300000000000,"fp4":10100000000000000,"fp8":5000000000000000},"name":"mi355x","vector_flops_per_second":157300000000000},"node":{"intra_node_link":"xgmi","num_gpus_per_node":8,"xgmi_bandwidth_bytes_per_second":72000000000,"xgmi_gpu_bandwidth_bytes_per_second":504000000000}}');
 

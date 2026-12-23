@@ -314,7 +314,7 @@ job, its entries, the grid axes and the option of each parameter.
 | Collect part of a model | List the Collections to keep under `collections` of the model entry; see [entries](reference/collect-jobs.md#entries) |
 | Collect an operation without a model | Write an `op` entry with the shapes to collect; see the [operation grid](reference/collect-jobs.md#operation-grid) |
 | Use more GPUs | List their indices in `HIP_VISIBLE_DEVICES` and select a job whose ranks fit them; `--parallel-workers` is independent of TP/EP |
-| Collect a job that loads trained weights | Give the entry its `checkpoint` and mount that directory, as [the SimOpus image](../../docker/README.md#run-a-collection) shows |
+| Collect a job that loads trained weights | Mount the [checkpoint](reference/collect-jobs.md#checkpoint-resolution) or provide a writable Hub cache for missing weights |
 | Repeat a collection exactly | Write its plan with `--write-plan FILE`, or read it from the table `invocation`, and collect it with `--plan FILE`; see the [complete plan](reference/collect-jobs.md#complete-plan) |
 
 ### Match the model precision
@@ -413,7 +413,8 @@ Rows are stored when a worker finishes its run points. If it fails while
 measuring, it stores no rows; completed workers' rows remain in the failed
 run. A point that the installed stack cannot execute is skipped with a
 warning and stores no row. Check the row count and worker output as well as
-the run status. Prediction reads only completed runs.
+the run status. Completed runs can have partial coverage. Timing warnings
+describe the stored measurements. Prediction reads only completed runs.
 
 The PerfDB does not retain the samples or trace files used to reduce a row;
 task files are in the [run directory](#run-files).

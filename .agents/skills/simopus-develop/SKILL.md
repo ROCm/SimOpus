@@ -118,6 +118,9 @@ before changing measurement code. In particular:
 - Every invocation adds new runs. Successful workers' rows and failure logs
   retain their run; failed runs are not prediction inputs. Preserve the final
   one-line JSON stdout result after worker output, and progress on stderr.
+- Keep measurements that a Collection can express in its row statistic.
+  Timing diagnostics and exact-plan coverage do not control storage, delivery
+  or retries. Preserve provenance checks and execution failures.
 
 Use the [measurement catalog](../../../docs/developer/reference/collector-measurements.md)
 for a Collection's statistic and data requirements, and the

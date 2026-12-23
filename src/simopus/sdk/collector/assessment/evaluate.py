@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +18,7 @@ from simopus.sdk.collector.contracts import CollectConfig
 from simopus.sdk.collector.execution.parallel import unit_shards
 from simopus.sdk.collector.execution.host import normalize_gpu_product_name
 from simopus.sdk.perfdb.initialization import require_perfdb
-from simopus.utils.files import read_bounded_regular_file
+from simopus.sdk.collector.checkpoints import indexed_shards
 
 
 def _checkpoint_of(root, model, add):
@@ -80,22 +79,7 @@ def _checkpoint(path, option, add, *, weights, model=None):
         )
         return
     try:
-        data = json.loads(
-            read_bounded_regular_file(
-                # A Hugging Face cache snapshot links its files into ``blobs/``.
-                index.resolve(),
-                64 * 1024**2,
-                label="checkpoint shard index",
-            )
-        )
-        shards = set(data["weight_map"].values())
-        if not shards or any(not isinstance(s, str) for s in shards):
-            raise ValueError("empty or invalid weight_map")
-        missing = [
-            s
-            for s in sorted(shards)
-            if not (root / s).is_file() or (root / s).stat().st_size == 0
-        ]
+        count, missing = indexed_shards(root)
         if missing:
             add(
                 "checkpoint",
@@ -106,7 +90,7 @@ def _checkpoint(path, option, add, *, weights, model=None):
             add(
                 "checkpoint",
                 "ok",
-                f"All {len(shards)} indexed shards are accessible at {root}; weight contents were not loaded or validated.",
+                f"All {count} indexed shards are accessible at {root}; weight contents were not loaded or validated.",
             )
     except (OSError, ValueError, KeyError, TypeError) as error:
         add("checkpoint", "blocked", f"Cannot read checkpoint index {index}: {error}")

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from simopus import sdk
+from simopus.cli.collector.jobs import workflow
 from simopus.cli.collector.jobs.config import JobError, parse_command
 from simopus.cli.collector.jobs.planning import Platform, complete_plan
 from simopus.cli.collector.jobs.workflow import plan_units
@@ -13,6 +14,7 @@ from simopus.sdk.estimator.models.umd.scan_grids import get_worker_scan_points
 from simopus.sdk.perfdb import engine, op_registry
 from simopus.sdk.perfdb.schema import ddl
 
+JOBS = Path(__file__).resolve().parents[3] / ".github/scripts/collection/jobs"
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 VARIANTS = ["candidate_unfiltered", "candidate_filtered"]
 
@@ -101,10 +103,9 @@ collect:
 def test_dashboard_keeps_decode_and_omits_only_interpolation_checks(
     registry, tp, total
 ):
-    jobs = Path(__file__).resolve().parents[3] / ".github/config/collector"
-    path = jobs / f"deepseek-v4.1-flash-tp{tp}.yaml"
+    path = JOBS / f"deepseek-v4.1-flash-tp{tp}.yaml"
     command, _ = parse_command(["--config", str(path)])
-    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=jobs)
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=JOBS)
     [(_, [unit])] = plan_units(plan, registry, command)
     inputs = [point.inputs for point in unit.points]
     assert len(inputs) == total
@@ -253,3 +254,121 @@ def test_unreachable_unfiltered_graph_is_refused_before_collection(registry):
     )
     with pytest.raises(ValueError, match="14453.*cannot decode.*candidate_unfiltered"):
         sdk.plan_work(config)
+
+
+@pytest.mark.parametrize(
+    "job,weights",
+    [
+        ("deepseek-r1", None),
+        ("deepseek-r1-0528-mxfp4", None),
+        ("glm-5.2-mxfp4", None),
+        ("qwen3.5-397b-a17b", None),
+        ("kimi-k3", True),
+        ("deepseek-v4.1-flash-tp2", True),
+        ("deepseek-v4.1-flash-tp4", True),
+        ("deepseek-v4.1-flash-server-prompt", False),
+    ],
+)
+def test_dashboard_routes_only_the_required_checkpoints(registry, job, weights):
+    command, _ = parse_command(["--config", str(JOBS / f"{job}.yaml")])
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=JOBS)
+    parts = plan_units(plan, registry, command)
+    readers = [v for part in parts for v in workflow.checkpoint_readers(*part).values()]
+    assert (any(readers) if readers else None) is weights
+    assert bool(plan.launch["checkpoint"]) == (weights is not None)
+
+
+@pytest.mark.parametrize(
+    "collection,engine,needs_weights",
+    [
+        ("server_prompt", {}, False),
+        ("dspark_segments", {}, True),
+        ("dspark_segments", {"load_format": "dummy"}, False),
+        (
+            "dspark_segments",
+            {"load_format": "dummy", "speculative_draft_load_format": "auto"},
+            True,
+        ),
+        (
+            "dspark_segments",
+            {
+                "load_format": "dummy",
+                "speculative_draft_load_format": "auto",
+                "speculative_draft_model_path": "/draft",
+            },
+            False,
+        ),
+    ],
+)
+def test_execution_resolves_only_real_target_weights(
+    registry, tmp_path, monkeypatch, collection, engine, needs_weights
+):
+    checkpoint = tmp_path / "target"
+    checkpoint.mkdir()
+    job = {
+        "schema_version": 3,
+        "engine_arguments": engine,
+        "collect": {
+            "a": {
+                "model": MODEL,
+                "collections": [collection],
+                "checkpoint": str(checkpoint),
+                "grid": {
+                    "batch_size": [1],
+                    "prefill_extend_len": [128],
+                    "tp_size": [2],
+                },
+            }
+        },
+    }
+    import json
+
+    path = tmp_path / "job.json"
+    path.write_text(json.dumps(job))
+    command, _ = parse_command(["--config", str(path)])
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=tmp_path)
+    parts = plan_units(plan, registry, command)
+    calls = []
+
+    def fetch(model, directory):
+        calls.append((model, directory))
+        return checkpoint
+
+    monkeypatch.setattr(workflow, "ensure_weights", fetch)
+    assert workflow.resolve_checkpoints(plan, parts, dry_run=True) is plan
+    assert not calls
+    assert workflow.resolve_checkpoints(plan, parts, dry_run=False) is plan
+    assert calls == ([(MODEL, checkpoint)] if needs_weights else [])
+
+
+def test_checkpoint_omitted_records_the_download_in_the_plan(
+    registry, tmp_path, monkeypatch
+):
+    path = tmp_path / "job.yaml"
+    path.write_text(f"""\
+schema_version: 3
+collect:
+  target:
+    model: {MODEL}
+    collections: [dspark_segments]
+    grid: {{batch_size: [1], tp_size: [2], decode_prefix_len: [128]}}
+""")
+    command, _ = parse_command(["--config", str(path)])
+    plan = complete_plan(command.job(), Platform("mi355x", "0.5.22"), base=tmp_path)
+    parts = plan_units(plan, registry, command)
+    calls = []
+
+    def fetch(model, directory):
+        calls.append((model, directory))
+        return tmp_path
+
+    monkeypatch.setattr(workflow, "ensure_weights", fetch)
+    with pytest.raises(JobError, match="checkpoint"):
+        workflow.resolve_checkpoints(plan, parts, dry_run=True)
+    assert not calls
+    resolved = workflow.resolve_checkpoints(plan, parts, dry_run=False)
+    assert calls == [(MODEL, None)]
+    assert not plan.launch["checkpoint"]
+    assert resolved.to_dict()["launch"]["checkpoint"] == {MODEL: str(tmp_path)}
+    [(config, _)] = plan_units(resolved, registry, command)
+    assert config.options["checkpoint"] == str(tmp_path)

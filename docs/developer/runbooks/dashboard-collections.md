@@ -4,6 +4,25 @@ The [Dashboard example](../../examples/dashboard/README.md) pairs eight collecti
 jobs with 136 Built-in Estimator cases and 171 SGLang Simulator cases. Follow
 [Run a collection](standard-collection.md) to measure a job on the target host.
 
+In GitHub Actions, run [collect-dashboard](../../../.github/workflows/collect-dashboard.yml)
+to start the five model workflows and the three Flash workflows in parallel.
+For one [Dashboard job](../../../.github/scripts/collection/jobs/), start its model
+workflow directly, for example [collect-deepseek-r1-0528-mxfp4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
+Each publishes its own PerfDB
+and manifest identifying the revision and input file used to build its plan.
+
+When all eight succeed, download `perfdb-dashboard-<run_id>-<run_attempt>`
+from **Artifacts** on the **collect-dashboard** run page. It contains the
+combined `perfdb.sqlite` and a `manifest.json` mapping each original run ID
+to its ID in the combined file. The original artifacts stay on the same page.
+
+The three [daemon controls](../../../.github/scripts/collection/README.md#sites)
+apply to every collection using the same daemon. `collection-daemon-pause`
+holds dispatch while submitted jobs finish. `collection-daemon-abort` also
+stops submitted jobs. `collection-daemon-resume` restarts dispatch and
+automatically requeues aborted tasks. Cancelling a GitHub Actions run alone
+leaves the daemon's work in place.
+
 ## Built-in Estimator
 
 The five model jobs cover the decode endpoints of the six
@@ -51,6 +70,11 @@ they are already in the selected PerfDB. A smaller job does not remove old rows.
 | [TP4](../../../.github/config/collector/deepseek-v4.1-flash-tp4.yaml) | `dspark_segments` | 406 prefill + 192 decode = 598 | 614 | 4 | Weights |
 | [Shared prompts](../../../.github/config/collector/deepseek-v4.1-flash-server-prompt.yaml) | `server_prompt` | 128 | 128 | 1 | Tokenizer |
 
+The `server_prompt` job requests 64 points on each of the two prompt paths.
+To inspect coverage of a workflow run, compare its stored works with the grid
+at the revision in its manifest. Keep every measured point even when coverage
+is partial.
+
 Both worker jobs set `target_attention_variant: [candidate_unfiltered, candidate_filtered]`
 at decode prefixes 256 and 4352. The [model grid](../../user/reference/collect-jobs.md#model-grid)
 omits the axis elsewhere. The 320 rounds require a 1920-token output budget,
@@ -68,13 +92,12 @@ The released SGLang 0.5.21 jobs also omitted the short-prefix filtered graphs,
 and 573 of 574 at TP4. Other runs of that release hold the 128 prompts
 ([prompts before the scheduler](../architecture/collector-v41.md#prompts-before-the-scheduler)).
 
-A pass over the works of a part stores no row of a phase of a run point whose forwards fail the
-[checks of the Collection](../architecture/collector-v41.md#checks-of-a-run-point): its
-reduction refuses that phase. It stores no row either of a run point whose requests the
-Engine of the host cannot hold, which is not run. Its run completes all the same, and
-says so for each such point. On MI350X the pass at
-TP4 stored 609 of its 614 run points and the pass at TP2 658 of 687, 10 of the others
-being more than the Engine of two MI350X holds.
+The [DSpark timing diagnostics](../architecture/collector-v41.md#checks-of-a-run-point)
+explain variation in the recorded results. When the Engine cannot hold a
+point's requests, the run logs that the point was skipped and the PerfDB
+retains the measured points of that run. Earlier collection passes on MI350X
+stored 609 of 614 TP4 points and 658 of 687 TP2 points under the former timing
+thresholds. Ten of the other TP2 points exceeded the Engine's capacity.
 
 ## Select the measurements
 
