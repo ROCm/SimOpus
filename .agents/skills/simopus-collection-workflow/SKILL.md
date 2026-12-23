@@ -26,7 +26,10 @@ Work at the repository root with Python 3.12 and the development dependencies.
    expose `workflow_call` and return `jobs.collect.outputs.artifact_id`.
    In the [parent](../../../.github/workflows/collect-dashboard.yml), match each
    job name to its configuration stem. Check the calls, `merge.needs`, download
-   IDs, separate input directories and merged artifact paths together.
+   IDs, separate input directories and merged artifact paths together. Keep release
+   writes in the hosted publish job, which takes the merge artifact ID. If the
+   manifest changes, check the [prediction inputs](../../../.github/scripts/dashboard_recipes.py)
+   and [snapshot verification](../../../.github/actions/dashboard-perfdb/action.yml).
 5. Update the [caller and input tests](../../../.github/scripts/collection/tests/test_collect_workflow.py).
    Check that the inputs exist in the revision being collected. Run the offline
    checks and review the diff for unrelated changes.
@@ -35,7 +38,8 @@ Work at the repository root with Python 3.12 and the development dependencies.
 PYTHONPATH="$PWD/.github/scripts/collection" python -m pytest -q \
   .github/scripts/collection/tests/test_collect_workflow.py \
   .github/scripts/collection/tests/test_merge_perfdb.py
-actionlint .github/workflows/collect*.yml
+python -m pytest -q tests/unit/cli/test_prediction_workflows.py
+actionlint .github/workflows/collect*.yml .github/workflows/predict*.yml
 git diff --check
 ```
 

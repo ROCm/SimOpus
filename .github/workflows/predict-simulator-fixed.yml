@@ -1,0 +1,19 @@
+name: predict-simulator-fixed
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      perfdb_artifact_id:
+        description: ID of the PerfDB snapshot from predict-dashboard
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  predict:
+    uses: ./.github/workflows/predict-simulator.yml
+    with:
+      perfdb_artifact_id: ${{ inputs.perfdb_artifact_id }}
+      suite: fixed

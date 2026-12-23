@@ -7,6 +7,12 @@ Use the [Estimator index](../../../.github/config/estimator/cases.csv) to find a
 or the [Simulator index](../../../.github/config/simulator/cases.csv) to find a recipe and output directory.
 The 307 MI355X cases run directly from YAML. The CSV files are for lookup only.
 
+For the latest collection, run [predict-dashboard](../../../.github/workflows/predict-dashboard.yml)
+in GitHub Actions. It runs the Estimator, Fixed and AgentX in parallel on CPU.
+The [workflow guide](https://github.com/ROCm/SimOpus/blob/main/docs/developer/runbooks/dashboard-collections.md#run-predictions-in-github-actions)
+explains the inputs and where to find the results. The commands below reproduce
+the selections for PerfDB v0.1.0.
+
 Run the commands from [`.github/config/`](../../../.github/config/) in the
 [SimOpus image](../../user/sglang-simulator-setup.md) with the inputs mounted
 read-only, a writable `/runs` directory and the extracted

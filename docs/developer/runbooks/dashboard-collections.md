@@ -16,12 +16,53 @@ from **Artifacts** on the **collect-dashboard** run page. It contains the
 combined `perfdb.sqlite` and a `manifest.json` mapping each original run ID
 to its ID in the combined file. The original artifacts stay on the same page.
 
+A separate GitHub-hosted job publishes those two files to the
+[`dashboard-data-latest` prerelease](https://github.com/ROCm/SimOpus/releases/tag/dashboard-data-latest).
+Only this job needs `contents: write`. A workflow calling `collect-dashboard`
+must allow that permission. Later publications replace the assets under the
+same tag. Read `origin.sha` and `origin.run_id` in the manifest to identify
+the collection. A failed collection or merge skips publication.
+
 The three [daemon controls](../../../.github/scripts/collection/README.md#sites)
 apply to every collection using the same daemon. `collection-daemon-pause`
 holds dispatch while submitted jobs finish. `collection-daemon-abort` also
 stops submitted jobs. `collection-daemon-resume` restarts dispatch and
 automatically requeues aborted tasks. Cancelling a GitHub Actions run alone
 leaves the daemon's work in place.
+
+## Run predictions in GitHub Actions
+
+After a successful publication, start [predict-dashboard](../../../.github/workflows/predict-dashboard.yml)
+from **Actions**. It downloads the two release assets once, checks the SHA-256
+digest and passes the same snapshot by artifact ID to three parallel workflows.
+Each workflow also has its own **Run workflow** button and fetches the current
+release when started directly. No prediction uses a collection runner.
+
+| Workflow | CPU execution | Results in the run artifacts |
+| --- | --- | --- |
+| [predict-estimator](../../../.github/workflows/predict-estimator.yml) | GitHub-hosted Ubuntu runs all `estimator/*.yaml` recipes | One directory per recipe with `summary.csv` and lookup evidence |
+| [predict-simulator-fixed](../../../.github/workflows/predict-simulator-fixed.yml) | One GitHub-hosted Ubuntu job per input shape, each with all nine deployments | One artifact per shape with `run.json` and the results of each case |
+| [predict-simulator-agentx](../../../.github/workflows/predict-simulator-agentx.yml) | One isolated Linux x86-64 runner labeled `prediction` runs all nine replays concurrently | One artifact with a directory per variant and the Harness exports |
+
+The [shared Simulator workflow](../../../.github/workflows/predict-simulator.yml)
+builds the [CPU environment](../../../docker/README.md#the-same-environment-on-a-host)
+once per suite on Ubuntu 24.04. The AgentX runner needs compatible Ubuntu 24.04
+libraries, Git, Python 3, tar, Zstandard and access to the public Hugging Face
+inputs. Size it for simultaneous clients and servers. Each replay has a private
+scratch directory and uses the Harness's shared dataset cache. Keep GPUs, the
+Docker socket and the collection daemon socket out of the job. Use trusted
+workflows and a clean workspace for each job on a public repository.
+The AgentX job summary shows elapsed time for the parallel run and each
+replay, including dataset preparation. The profiling duration in the recipe
+is measured on the simulated clock.
+
+Each prediction saves the collection manifest and its effective recipes.
+They use the GPU and SGLang release recorded by the jobs for that model.
+The Estimator also uses the UTC minutes of those runs, including operation-only
+runs from the same jobs. The source YAML keeps the selections for PerfDB v0.1.0.
+A missing model or ambiguous GPU or release fails preparation. The Simulator
+splits the first grid with `select` and numbers cases within each output directory.
+Use the parameters in its `run.json` to identify a case across groups.
 
 ## Built-in Estimator
 
@@ -110,9 +151,10 @@ A simulation names no run. Its server configuration names the GPU
 (`simulation.platform.accelerator.name`) and the SGLang release
 (`simulation.scheduler.backend_version`), and it takes its costs from the rows of that
 GPU, of that release and of its TP size in the PerfDB it runs on, the directory mounted at
-`/perfdb` in the image. The Dashboard uses 0.5.22 costs for Fixed and 0.5.21
-for AgentX. Collect each of the three jobs separately on each required release
-to supply both studies. The prompt job covers both `sglang_generate` for Fixed
+`/perfdb` in the image. The PerfDB v0.1.0 example uses 0.5.22 costs for Fixed and
+0.5.21 for AgentX. Reproducing those two selections requires measurements from
+both releases. The rolling workflows run both workloads against the release the
+three Flash jobs measured. The prompt job covers both `sglang_generate` for Fixed
 and `sglang_chat` for AgentX.
 
 The released PerfDB holds, with the runs the official recipes name,

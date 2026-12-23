@@ -53,6 +53,8 @@ git diff --check
 
 合并后的 `perfdb-dashboard-<run_id>-<run_attempt>` 属于总工作流，包含 `perfdb.sqlite` 和记录原始与新 `run_id` 对应关系的 `manifest.json`。合并失败时仍可下载成功的单项产物。
 
+合并成功后，独立的 `publish` 作业在 GitHub 托管的 Ubuntu 上把这两个文件发布到 [`dashboard-data-latest`](https://github.com/ROCm/SimOpus/releases/tag/dashboard-data-latest)。只有该作业使用 `contents: write`。随后可手动运行 [predict-dashboard](../../../workflows/predict-dashboard.yml)，用同一份已校验的 PerfDB 并行执行三组预测。
+
 独立工作流无需加入总工作流。更换成员时一并更新父工作流中的调用、job 的 `name`（等于配置文件名去掉扩展名）、`merge.needs`、下载 ID 列表和测试。成员数由工作流定义。
 
 ## 单独合并 PerfDB

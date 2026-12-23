@@ -22,8 +22,13 @@ For available workflows, see [Use SGLang Simulator](sglang-simulator-guide.md).
 | System | Linux x86-64; no GPU |
 | Docker | A reachable daemon with BuildKit |
 | Network | Needed to build the image and for the first AgentX run; simulations themselves run with `--network none` |
-| Memory | About 5 GB for a small Fixed point; up to 32 GB for the largest; about 7 GB for AgentX `C01` |
+| Memory | The Dashboard Fixed cases fit in 14 GiB per job. Allow at least 40 GiB for a single AgentX `C32` cold start with parallel workers. |
 | Disk | About 75 GB for the image, and about 100 GB while it is built; about 10 GB for the AgentX dataset and client cache; a full AgentX server log reaches several hundred MB |
+
+AgentX memory depends on the number of workers, the dataset cache and the
+number of simultaneous replays. One Dashboard `C32` replay reached 36.3 GiB
+including file cache while preparing the dataset. Size a host for all the
+replays it will run at once.
 
 Check the daemon:
 

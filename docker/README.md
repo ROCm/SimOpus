@@ -413,6 +413,10 @@ python docker/environment.py run --prefix /data/simopus-environment -- \
     --perfdb-dir <perfdb-dir>
 ```
 
+For a prediction that supplies its own `--perfdb-dir`, add `--no-perfdb` to
+`install` to skip creation of an empty database in the new environment. The
+Dashboard workflows use this option and read only the downloaded collection.
+
 `environment.json` records what the image holds: its Python version, every distribution of
 `/opt/venv` with its version, other than SimOpus, and the environment
 variables of the image. The host environment has the same Python, from `uv`, and every one
@@ -556,9 +560,10 @@ The AgentX Harness, the client of a simulation, is `src`, `pyproject.toml`, `REA
 [`Jeff010101/agentx-harness`](https://github.com/Jeff010101/agentx-harness), which
 `HARNESS_COMMIT` of [`environment.py`](environment.py) names. The build fetches these
 files from GitHub, applies
-[`agentx-harness-benchmark-id.patch`](agentx-harness-benchmark-id.patch), which
-holds what SimOpus changes in the Harness and gives each file it changes a modification
-notice, and writes `src/aiperf/_build_info.py`, which names the commit. The fork stays as
+[`agentx-harness-benchmark-id.patch`](agentx-harness-benchmark-id.patch) for
+reproducible replay IDs and
+[`agentx-harness-dependencies.patch`](agentx-harness-dependencies.patch) to
+match the pinned aiohttp and Pillow releases, and writes `src/aiperf/_build_info.py`, which names the commit. The fork stays as
 it is. The Harness is distributed under Apache-2.0.
 [`agentx-harness-requirements.txt`](agentx-harness-requirements.txt) pins the packages it
 runs with; the build installs them without resolving dependencies and checks them with
@@ -696,7 +701,8 @@ docker/
   Dockerfile.inferencex               # The InferenceX image
   Dockerfile.inferencex.dockerignore  # Its build-context allowlist
   README.md
-  agentx-harness-benchmark-id.patch  # What SimOpus changes in the AgentX Harness
+  agentx-harness-benchmark-id.patch  # Sets the benchmark ID of a single replay
+  agentx-harness-dependencies.patch  # Matches the client dependency pins
   agentx-harness-requirements.txt    # The packages the AgentX Harness runs with
   build_image.py                     # Builds the image from the checkout
   environment.json                   # The Python version, distributions and variables of the image

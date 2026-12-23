@@ -644,6 +644,11 @@ run, source revision, configuration and file digests, then merges every
 listed PerfDB, including any separate task files. The parent uploads
 `perfdb-dashboard-<run_id>-<run_attempt>` with `perfdb.sqlite` and a
 `manifest.json` that maps each input file's run IDs to the merged run IDs.
+Only the subsequent publish job has `contents: write`. It runs on GitHub-hosted
+Ubuntu and uploads those two files to the rolling
+[`dashboard-data-latest` prerelease](https://github.com/ROCm/SimOpus/releases/tag/dashboard-data-latest).
+The [prediction workflows](../../../docs/developer/runbooks/dashboard-collections.md#run-predictions-in-github-actions)
+verify the database digest in that manifest before running on CPU.
 The eight original artifacts remain available even if the merge fails.
 The merge takes its job list from `merge.needs` in `collect-dashboard.yml`,
 so independent jobs such as GEMM can share the same configuration directory.

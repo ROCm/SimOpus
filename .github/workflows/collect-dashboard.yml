@@ -35,6 +35,8 @@ jobs:
   merge:
     name: Merge Dashboard PerfDB
     needs: [r1, r1_mxfp4, glm, qwen, kimi, flash_tp2, flash_tp4, flash_prompt]
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     runs-on: collection-short
     timeout-minutes: 30
     defaults:
@@ -92,3 +94,36 @@ jobs:
         run: |
           set -euo pipefail
           echo "### [Download the merged Dashboard PerfDB]($SIMOPUS_COLLECTION_ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish Dashboard PerfDB
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency: dashboard-data-latest
+    steps:
+      - name: Download the verified merge
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.merge.outputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish the database and its collection manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=dashboard-data-latest
+          if gh release view "$tag" > /dev/null; then
+            gh release upload "$tag" perfdb.sqlite manifest.json --clobber
+          else
+            gh release create "$tag" perfdb.sqlite manifest.json \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Dashboard data" \
+              --notes "The most recent successful Dashboard merge. See manifest.json for the collection commit, run IDs and SHA-256 digest."
+          fi
+          echo "### [Dashboard data]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
