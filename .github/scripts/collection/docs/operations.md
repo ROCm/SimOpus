@@ -51,7 +51,7 @@
 ```
 
 - `direct` 功能允许直接提交作业配置或计划，`backend` 决定执行方式。示例使用默认 Podman 和调度器默认资源。按站点补全[分区、预约和资源策略](../README.zh-CN.md#slurm-站点)。AAC 的每台计算节点使用各自的模型缓存。仅在保证占位作业自动让位的站点添加 `"placeholder_job": "GPUFILL"`。Agent 只计回可核实的单节点占用，不主动取消占位作业。
-- 采集 Flash 和 Kimi 真实权重时，按[模型策略](../README.zh-CN.md#模型下载与缓存)在 `model_downloads.snapshots` 中填写与对应 [YAML](../jobs/) 一致的完整提交，并配置 `model_downloads.python`。Flash `server_prompt` 另需映射 `/models/DeepSeek-V4.1-Flash` 下的配置和分词器文件，并启用[主机测量策略](../README.zh-CN.md#主机测量)。它不会触发权重下载。
+- 采集 Flash 和 Kimi 真实权重时，按[模型策略](../README.zh-CN.md#模型下载与缓存)在 `model_downloads.snapshots` 中填写与对应 [YAML](../../../config/collector/) 一致的完整提交，并配置 `model_downloads.python`。Flash `server_prompt` 另需映射 `/models/DeepSeek-V4.1-Flash` 下的配置和分词器文件，并启用[主机测量策略](../README.zh-CN.md#主机测量)。它不会触发权重下载。
 
 ## 一键安装与扩缩容
 

@@ -6,7 +6,7 @@ jobs with 136 Built-in Estimator cases and 171 SGLang Simulator cases. Follow
 
 In GitHub Actions, run [collect-dashboard](../../../.github/workflows/collect-dashboard.yml)
 to start the five model workflows and the three Flash workflows in parallel.
-For one [Dashboard job](../../../.github/scripts/collection/jobs/), start its model
+For one [Dashboard job](../../../.github/config/collector/), start its model
 workflow directly, for example [collect-deepseek-r1-0528-mxfp4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
 Each publishes its own PerfDB
 and manifest identifying the revision and input file used to build its plan.

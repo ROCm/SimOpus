@@ -19,7 +19,7 @@ def workflow_configs(workflow):
     needs = jobs["merge"]["needs"]
     if isinstance(needs, str):
         needs = [needs]
-    folder = Path(__file__).resolve().parent / "jobs"
+    folder = Path(__file__).resolve().parents[2] / "config/collector"
     return [folder / f"{name(jobs[key]['name'])}.yaml" for key in needs]
 
 

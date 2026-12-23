@@ -17,7 +17,7 @@ import pytest
 WORKFLOW = Path(".github/workflows/collect.yml")
 DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
 # Standalone workflows outside Collect Dashboard and their job files.
-JOBS = Path(".github/scripts/collection/jobs")
+JOBS = Path(".github/config/collector")
 CALLERS = {
     WORKFLOW.with_name("collect-gemm.yml"): JOBS / "gemm.yaml",
 }
@@ -543,6 +543,7 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     config = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)
     assert {
         ".github/scripts/collection/**",
+        f"{JOBS}/**",
         str(WORKFLOW),
         ".github/workflows/collect-*.yml",
         ".github/workflows/collection-daemon-*.yml",

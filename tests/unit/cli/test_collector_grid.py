@@ -14,7 +14,7 @@ from simopus.sdk.estimator.models.umd.scan_grids import get_worker_scan_points
 from simopus.sdk.perfdb import engine, op_registry
 from simopus.sdk.perfdb.schema import ddl
 
-JOBS = Path(__file__).resolve().parents[3] / ".github/scripts/collection/jobs"
+JOBS = Path(__file__).resolve().parents[3] / ".github/config/collector"
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 VARIANTS = ["candidate_unfiltered", "candidate_filtered"]
 

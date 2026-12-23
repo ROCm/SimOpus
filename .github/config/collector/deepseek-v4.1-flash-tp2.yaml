@@ -109,7 +109,7 @@ collect:
   # With a 1920-token output budget, 14452 is the longest unfiltered prompt.
   decode:
     model: deepseek-ai/DeepSeek-V4.1-Flash
-    checkpoint: /models/DeepSeek-V4.1-Flash
+    checkpoint: /models/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6
     collections: [dspark_segments]
     grid:
       batch_size: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 32]

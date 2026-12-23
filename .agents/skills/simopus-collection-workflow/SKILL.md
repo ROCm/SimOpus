@@ -11,7 +11,7 @@ Read the [SimOpus entry point](../simopus/SKILL.md), the
 Work at the repository root with Python 3.12 and the development dependencies.
 
 1. Identify the measurements, points and model files the job needs. Start with
-   the closest [job configuration](../../../.github/scripts/collection/jobs/)
+   the closest [job configuration](../../../.github/config/collector/)
    and its caller. Keep a new workflow independent unless it belongs in the Dashboard.
 2. Follow [GEMM](../../../.github/workflows/collect-gemm.yml). Name the file
    `collect-<job>.yml` and the workflow `collect-<job>`. Allow `workflow_dispatch`

@@ -88,8 +88,10 @@ under each case directory.
 ## Collect new measurements
 
 Follow the [collection guide](../../user/collector-guide.md) with a separate
-writable PerfDB at `/collection`. Mount the trained checkpoints at
-`/models/Kimi-K3` and `/models/DeepSeek-V4.1-Flash` for jobs that use them.
+writable PerfDB at `/collection`. The Kimi-K3, TP2 and TP4 jobs name their
+trained checkpoints as [Hub snapshots](../../user/reference/collect-jobs.md#checkpoint-resolution)
+under `/models/hub`, so mount the whole Hub cache there. The shared prompt
+job reads the model configuration and tokenizer at `/models/DeepSeek-V4.1-Flash`.
 For example, on two allocated GPUs, assess the TP2 job before running it.
 
 ```bash

@@ -18,7 +18,7 @@
 
 以 [GEMM](../../../workflows/collect-gemm.yml) 为例，文件名和 Actions 显示名都以 `collect-` 开头，具体工作流在 **job 层** 调用共享的 [collect.yml](../../../workflows/collect.yml)。
 
-1. 在 [.github/scripts/collection/jobs](../jobs/) 新建 `<任务名>.yaml`。从最接近的配置开始，按[采集作业格式](../../../../docs/user/reference/collect-jobs.md)填写测点和启动参数。模型路径使用容器内路径。主机名、宿主路径、密钥和令牌留在站点侧。
+1. 在 [.github/config/collector](../../../config/collector/) 新建 `<任务名>.yaml`。从最接近的配置开始，按[采集作业格式](../../../../docs/user/reference/collect-jobs.md)填写测点和启动参数。模型路径使用容器内路径。主机名、宿主路径、密钥和令牌留在站点侧。
 2. 新建 `.github/workflows/collect-<任务名>.yml`，把示例中的两个 `gemm` 换成同一个任务名。
 
 ```yaml
@@ -31,7 +31,7 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/scripts/collection/jobs/gemm.yaml
+      config: .github/config/collector/gemm.yaml
 ```
 
 3. `config` 和 `plan` 二选一。`plan` 指向完整的 JSON 计划。两种路径都须指向当前提交内的文件。省略 `site` 时由 daemon 选站，也可以提供获准的站点别名。默认 runner 标签为 `collection-wait`。[可选参数](../README.zh-CN.md#工作流参数)由共享工作流传递。
