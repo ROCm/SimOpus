@@ -43,6 +43,7 @@ def test_dashboard_calls_three_independent_predictions_with_one_snapshot():
         assert child["permissions"] == {"contents": "read"}
         if key == "estimator":
             assert ".github/config/estimator/*.yaml" in str(child["jobs"])
+            assert int(child["jobs"]["predict"]["timeout-minutes"]) > 0
         else:
             assert child["jobs"]["predict"]["with"]["suite"] == key
     simulate = workflow("predict-simulator")["jobs"]["simulate"]
@@ -68,11 +69,6 @@ def test_agentx_starts_all_replays_and_waits_for_every_exit(tmp_path, failure):
     variants = yaml.safe_load(source.read_text())["grid"][0]["variants"]
     for name in variants:
         (recipes / f"{name}.yaml").touch()
-    subprocess.run(
-        ["tar", "--zstd", "-cf", "simulator.tar.zst", "-C", archive, "."],
-        cwd=tmp_path,
-        check=True,
-    )
     # No replay can finish until all its siblings have started. A serial loop
     # cannot pass the barrier. Check that each process gets its own scratch.
     runner = tmp_path / "python3"
@@ -109,14 +105,39 @@ exit 2
         COUNT=str(len(variants)),
         FAILURE=failure,
     )
+    # A failed unpack must leave the same absolute path free for a re-run.
+    (tmp_path / "simulator.tar.zst").write_bytes(b"truncated")
+    result = subprocess.run(["bash", "-c", run], cwd=tmp_path, env=env, timeout=15)
+    assert result.returncode != 0
+    assert not Path(env["ROOT"]).exists()
+    subprocess.run(
+        ["tar", "--zstd", "-cf", "simulator.tar.zst", "-C", archive, "."],
+        cwd=tmp_path,
+        check=True,
+    )
     result = subprocess.run(["bash", "-c", run], cwd=tmp_path, env=env, timeout=15)
     assert result.returncode == int(bool(failure))
+    assert not Path(env["ROOT"]).exists()
     results = tmp_path / "predictions"
     assert {f.parts[-3] for f in results.glob("*/case-*/run.json")} == set(variants)
     if not failure:
         summary = (tmp_path / "summary").read_text()
         for name in variants:
             assert f"| {name} | 61 |" in summary
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="the workflow uses Bash")
+def test_simulator_leaves_existing_directories_alone(tmp_path):
+    job = workflow("predict-simulator")["jobs"]["simulate"]
+    run = next(step["run"] for step in job["steps"] if "run" in step)
+    root = tmp_path / "root"
+    env = dict(os.environ, ROOT=str(root), RUNNER_TEMP=str(tmp_path))
+    root.mkdir()
+    marker = root / "other-job"
+    marker.touch()
+    result = subprocess.run(["bash", "-c", run], cwd=tmp_path, env=env)
+    assert result.returncode != 0
+    assert marker.exists()
 
 
 @pytest.mark.skipif(
@@ -173,6 +194,9 @@ esac
     execute(verify, data)
     assert (data / "perfdb.sqlite").read_bytes() == b"second merge"
     (data / "perfdb.sqlite").write_bytes(b"first merge")
+    with pytest.raises(subprocess.CalledProcessError):
+        execute(verify, data)
+    (data / "perfdb.sqlite").unlink()
     with pytest.raises(subprocess.CalledProcessError):
         execute(verify, data)
 

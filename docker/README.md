@@ -366,9 +366,10 @@ and client it starts.
   the health endpoint, and no build of tvm-ffi's optional torch DLPack addon.
 - Offline Hugging Face access to the caches under `/perfdb/cache/huggingface`
   (`HF_HOME`, `HF_HUB_CACHE`, `HF_DATASETS_CACHE`).
-- The code of a model with remote code in a directory of the simulation in the scratch
-  directory, `/work/scratch/simulation-<random>/hf_modules` (`HF_MODULES_CACHE`):
-  Transformers copies it in place, so simulations do not share it.
+- Transformers copies model code in place. Each command gets a random scratch directory
+  and each run gets its own `HF_MODULES_CACHE` at
+  `/work/scratch/simulation-<random>/<output-name>/hf_modules`. Two recipes can both
+  start with `case-000001` without sharing model code.
 - The dataset files that the AgentX client uses again under `/perfdb/cache/aiperf`
   (`AIPERF_DATASET_MMAP_CACHE_DIR`), and the files of one run of the client, which it
   removes when the run ends, in `mmap/` of the output directory of that run

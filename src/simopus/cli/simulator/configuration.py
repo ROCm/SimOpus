@@ -58,6 +58,8 @@ def parse_server(document: dict, base: Path) -> tuple[dict, dict, dict]:
     if not isinstance(predictor, dict) or predictor.get("name") != "simopus":
         raise ValueError("simulation.predictor.name must be simopus")
     if predictor.get("progress_kind") == "given_mean_acceptance":
+        # The pinned SGLang Simulator requires DSpark draft Q5 and target Q6.
+        # GivenMeanDSparkProgress accepts 1 through 6 tokens per step.
         mean = predictor.get("mean_acceptance")
         if type(mean) not in (int, float) or not 1 <= mean <= 6:
             raise ValueError("mean_acceptance must be a number from 1 to 6")
@@ -97,9 +99,12 @@ def _rows(group: dict) -> tuple[list[dict], bool]:
     """Return the linked rows and whether the group uses named variants."""
     if not isinstance(group, dict) or not group:
         raise ValueError("each grid group must be a nonempty mapping")
-    # "variants" can also be a regular column containing a list or a range.
+    # Named rows are mappings, even if their names are "start" and "stop".
+    # Leave scalar range bounds on a column named "variants" to axis_values.
     variants = group.get("variants")
-    if isinstance(variants, dict) and not isinstance(variants.get("start"), int):
+    if isinstance(variants, dict) and all(
+        isinstance(row, dict) for row in variants.values()
+    ):
         base, names = group.get("base", {}), group.get("select", list(variants))
         if group.keys() - {"base", "variants", "select"} or not isinstance(base, dict):
             raise ValueError("a variant group takes base, variants and optional select")
@@ -109,8 +114,8 @@ def _rows(group: dict) -> tuple[list[dict], bool]:
             or not all(isinstance(n, str) and n in variants for n in names)
         ):
             raise ValueError("select needs a nonempty list of known variant names")
-        if not all(n and isinstance(row, dict) for n, row in variants.items()):
-            raise ValueError("variants must be named parameter mappings")
+        if not all(variants):
+            raise ValueError("variant names must be nonempty")
         if len(names) > MAX_CASES:
             raise ValueError(f"Simulator grid exceeds maximum of {MAX_CASES} cases")
         rows = {n: base | row for n, row in variants.items()}

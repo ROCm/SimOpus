@@ -90,7 +90,9 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
-          mkdir "$ROOT"
+          # The archived venv needs its original path. Only clean up a directory we created.
+          mkdir -m 700 -- "$ROOT"
+          trap 'rm -rf -- "$ROOT"' EXIT
           tar -C "$ROOT" --zstd -xf "$RUNNER_TEMP/simulator.tar.zst"
           rm "$RUNNER_TEMP/simulator.tar.zst"
           results="$RUNNER_TEMP/predictions"

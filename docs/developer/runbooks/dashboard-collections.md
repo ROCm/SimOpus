@@ -5,7 +5,7 @@ jobs with 136 Built-in Estimator cases and 171 SGLang Simulator cases. Follow
 [Run a collection](standard-collection.md) to measure a job on the target host.
 
 In GitHub Actions, run [collect-dashboard](../../../.github/workflows/collect-dashboard.yml)
-to start the five model workflows and the three Flash workflows in parallel.
+to start all eight collection workflows in parallel.
 For one [Dashboard job](../../../.github/config/collector/), start its model
 workflow directly, for example [collect-deepseek-r1-0528-mxfp4](../../../.github/workflows/collect-deepseek-r1-0528-mxfp4.yml).
 Each publishes its own PerfDB
@@ -22,6 +22,11 @@ Only this job needs `contents: write`. A workflow calling `collect-dashboard`
 must allow that permission. Later publications replace the assets under the
 same tag. Read `origin.sha` and `origin.run_id` in the manifest to identify
 the collection. A failed collection or merge skips publication.
+
+GitHub replaces the two assets separately. If a download overlaps publication,
+a missing file or a digest mismatch stops prediction. Wait for **Publish Dashboard
+PerfDB** to succeed before starting prediction again. If publication failed,
+re-run that job to restore a matching pair.
 
 The three [daemon controls](../../../.github/scripts/collection/README.md#sites)
 apply to every collection using the same daemon. `collection-daemon-pause`

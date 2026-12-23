@@ -62,10 +62,27 @@ def test_mapping_grid_crosses_each_axis_in_declaration_order(recipe):
 
 
 @pytest.mark.parametrize(
+    "variants",
+    [{"start": 1, "stop": 3}, {"start": {"variants": 1}, "stop": {"variants": 2}}],
+)
+def test_variants_column_and_named_rows_can_both_use_start_and_stop(recipe, variants):
+    document = load_config_mapping(recipe)
+    document["workload"]["fixed_length"]["isl"] = {"param": "variants"}
+    document["grid"][0] = {"variants": variants}
+    cases = expand_recipe(_recipe(recipe.parent, document))
+    assert [case.parameters["variants"] for case in cases] == [1, 1, 2, 2]
+
+
+@pytest.mark.parametrize(
     ("old", "new", "error"),
     [
         ("step: 512", "step: 0", "integer range"),
         ("step: 512", "step: true", "integer range"),
+        (
+            "isl: {start: 512, stop: 1536, step: 512}",
+            'variants: {start: "1", stop: 5}',
+            "variants needs a nonempty list or integer range",
+        ),
         ("stop: 1536", "stop: 99999999999999999999999999", "maximum"),
         ("[1, 8]", "[1]", "equal length"),
         ("[1, 8]", "[]", "nonempty"),
