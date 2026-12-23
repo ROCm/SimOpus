@@ -83,6 +83,7 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
       - name: Run the selected simulations
+        id: simulations
         shell: bash
         env:
           ROOT: ${{ needs.prepare.outputs.root }}
@@ -98,6 +99,7 @@ jobs:
           results="$RUNNER_TEMP/predictions"
           mkdir "$results"
           cp "$ROOT/data/manifest.json" "$results/"
+          echo "results=$results" >> "${GITHUB_OUTPUT:-/dev/null}"
           if [[ "$SUITE" == agentx ]]; then
             # The Harness shares the trace cache. Each replay has a private scratch directory.
             export HF_HUB_OFFLINE= HF_DATASETS_OFFLINE= TRANSFORMERS_OFFLINE=
@@ -138,8 +140,9 @@ jobs:
           fi
           exit "$status"
       - name: Upload Simulator results
+        if: ${{ !cancelled() && steps.simulations.outputs.results != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: predict-${{ inputs.suite }}-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/predictions
+          path: ${{ steps.simulations.outputs.results }}
           if-no-files-found: error
