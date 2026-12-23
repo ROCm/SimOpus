@@ -28,8 +28,8 @@ Work at the repository root with Python 3.12 and the development dependencies.
    job name to its configuration stem. Check the calls, `merge.needs`, download
    IDs, separate input directories and merged artifact paths together. Keep release
    writes in the hosted publish job, which takes the merge artifact ID. If the
-   manifest changes, check the [prediction inputs](../../../.github/scripts/dashboard_recipes.py)
-   and [snapshot verification](../../../.github/actions/dashboard-perfdb/action.yml).
+   manifest changes, check the [prediction inputs](../../../.github/scripts/prediction/dashboard_recipes.py)
+   and [snapshot verification](../../../.github/scripts/prediction/action.yml).
 5. Update the [caller and input tests](../../../.github/scripts/collection/tests/test_collect_workflow.py).
    Check that the inputs exist in the revision being collected. Run the offline
    checks and review the diff for unrelated changes.

@@ -16,7 +16,8 @@ from simopus import sdk
 from simopus.cli.simulator.configuration import expand_recipe
 
 GITHUB = Path(__file__).resolve().parents[3] / ".github"
-PREPARE = runpy.run_path(str(GITHUB / "scripts/dashboard_recipes.py"))["prepare"]
+PREDICTION = GITHUB / "scripts/prediction"
+PREPARE = runpy.run_path(str(PREDICTION / "dashboard_recipes.py"))["prepare"]
 
 
 def workflow(name):
@@ -156,9 +157,7 @@ esac
         subprocess.run(["bash", "-c", step["run"]], cwd=cwd, env=env, check=True)
 
     publish = workflow("collect-dashboard")["jobs"]["publish"]["steps"][-1]
-    action = yaml.safe_load(
-        (GITHUB / "actions/dashboard-perfdb/action.yml").read_text()
-    )
+    action = yaml.safe_load((PREDICTION / "action.yml").read_text())
     fetch, snapshot, verify = action["runs"]["steps"]
     assert snapshot["with"]["digest-mismatch"] == "error"
     for contents in (b"first merge", b"second merge"):
