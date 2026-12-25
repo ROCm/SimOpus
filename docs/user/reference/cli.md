@@ -34,23 +34,6 @@ it stands, and every other argument is an argument of that action.
 | `simopus simulator` | Run a simulated SGLang server with a workload on CPU |
 | `simopus perfdb` | [List collection runs](#perfdb---list) or [initialize a PerfDB](#perfdb---init), a destructive operation |
 
-## Recipe grids
-
-Use a list or an integer range on a numeric axis in a Collector entry's
-`grid`, an Estimator `search_space.static` or `search_space.disagg`, or a
-Simulator `grid`. For example, `batch_size: {start: 1, stop: 8, step: 2}`
-expands to `[1, 3, 5, 7]`. The stop is exclusive. The step defaults to 1
-and may be negative. A range must produce 1 to 10,000 values.
-For a Collector entry or an Estimator search space that uses ranges, the
-product of the axis lengths must also fit within 10,000 combinations.
-List-only recipes keep their existing limits.
-
-A mapping crosses independent axes. Collector keeps the order of values and
-plans prefill and decode separately. Estimator sorts values for stable case
-IDs. Simulator follows declaration order and also accepts a
-[list of linked groups](#simulator-recipe-grids). These rules apply to grid
-axes only. Lists inside a server setting or a named variant stay intact.
-
 ## Version
 
 `simopus --version` prints `simopus` and the version of the running code, then
@@ -474,10 +457,8 @@ The command needs Linux.
 
 | Option of `simulator --run` | Use |
 | --- | --- |
-| `--server-config FILE`, `--workload-config FILE` | Run one server and workload pair |
-| `--recipe FILE` | Run a [grid of simulations](#simulator-recipe-grids) in place of the file pair |
-| `--out DIR` | New directory for the run or grid |
-| `--dry-run` | With `--recipe`, preview the cases in place of writing to `--out` |
+| `--server-config FILE`, `--workload-config FILE` | Required: the server configuration and the workload configuration |
+| `--out DIR` | Required: the output directory, which must not exist yet |
 | `--perfdb-dir DIR` | The PerfDB directory the server reads; default `SIMOPUS_PERFDB_DIR` |
 | `--client-python PATH` | Interpreter of the AgentX Harness, for a Harness workload; default `agentx/venv/bin/python` in the work directory ([`SIMOPUS_WORK_DIR`](../../developer/reference/environment-variables.md#directories)) when that file exists, otherwise the one running `simopus` |
 
@@ -488,76 +469,6 @@ JSON. A failure prints the error and the output directory to standard error and 
 1; a failure while the server and the workload run ends with the last lines of
 `server.log` or `client.log`, or says that the log is unavailable. The excerpt is
 context, not a diagnosis; the complete logs remain in the output directory.
-
-#### Simulator recipe grids
-
-A YAML or JSON recipe contains the usual server and workload mappings under
-`server` and `workload`. Use `{param: name}` anywhere in either mapping to
-insert a value from `grid`. A name can supply several fields. For example,
-keep the server settings for a deployment and vary the workload as follows.
-
-```yaml
-# Include the full server mapping under server in the same file.
-workload:
-  fixed_length:
-    isl: {param: isl}
-    osl: 128
-    concurrency: {param: concurrency}
-grid:
-  - isl: {start: 512, stop: 2049, step: 512}
-  - concurrency: [1, 4, 8]
-```
-
-This gives 12 runs, with concurrency varying fastest. Each group in the
-`grid` list combines with every row of the other groups. Within one group,
-columns have equal length and advance together. For instance, put
-`tp: [2, 4]` and `concurrency: [1, 8]` in the same group to run only TP2
-at concurrency 1 and TP4 at concurrency 8. Bind `tp` to the matching fields
-in the server. See the complete [Fixed](../../../.github/config/simulator/fixed.yaml)
-and [AgentX](../../../.github/config/simulator/agentx.yaml) recipes.
-
-Columns take nonempty lists or integer ranges with an exclusive `stop` and
-an optional nonzero `step` (default 1). A list can itself be a column value,
-such as a graph batch list. A `null` choice omits the corresponding mapping
-key. Other literal lists and nulls retain their native meaning. The grid allows
-at most 10,000 distinct combinations.
-
-For tuned deployments, give each parameter row a name. Each selected row
-overrides individual `base` parameters. A list such as graph capture sizes is
-one value. Omit `select` to use all variants in declaration order. The
-example below runs concurrency 4 before concurrency 1 for each input length.
-
-```yaml
-grid:
-  - isl: [512, 1024]
-  - base: {tp: 2}
-    select: [tp2_c4, tp2_c1]
-    variants:
-      tp2_c1: {concurrency: 1}
-      tp2_c4: {concurrency: 4}
-```
-
-Use a keyed `per_case` table for measurements. The [Fixed example](../../../.github/config/simulator/fixed.yaml)
-uses `rows: [isl, osl, prefix_len]` and `columns: [tp, concurrency]`.
-Each `data` row starts with its three coordinates, followed by one measurement
-per pair in `header`. Lookup uses the actual parameters, independent of the
-selection order. Missing or duplicate coordinates fail before launch. Keep
-the measurement table specific to the model, runtime and sampling settings
-that produced it. Changing these settings requires matching measurements.
-
-A grid of linked columns alone also accepts positional `per_case` lists,
-one value per combination in expansion order. Named variants require keyed
-tables so that selecting a subset cannot shift measurements to another case.
-
-Run `simopus simulator --run --recipe study.yaml --dry-run` to check the grid,
-server inputs and fixed-length fields and print case IDs and parameters.
-This needs no PerfDB. The AgentX Harness validates its native workloads at
-execution. Use `--out /runs/study` in place of `--dry-run` to start a fresh
-server for each case in sequence. Relative paths resolve from the recipe
-directory. Each `case-000001`-style directory holds its resolved inputs, logs,
-results and manifest. The first failure stops the grid and identifies the case.
-Completed runs remain available. After all cases succeed, the top-level
-`run.json` maps the parameters to the individual manifests.
 
 ## SQLite performance data
 

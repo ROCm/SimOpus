@@ -181,7 +181,6 @@
                   "examples/collector/index",
                   "examples/collector/missing-data/index",
                   "examples/collector/kimi-k3-tp8/index",
-                  "examples/dashboard/index",
                   "examples/estimator/model-description/index"
                 ],
                 "expanded": false

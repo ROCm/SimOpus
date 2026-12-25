@@ -1,6 +1,6 @@
 # Collections of the Dashboard curves
 
-The [Dashboard example](../../examples/dashboard/README.md) pairs eight collection
+The [Dashboard configurations](../../../.github/config/) pair eight collection
 jobs with 136 Built-in Estimator cases and 171 SGLang Simulator cases. Follow
 [Run a collection](standard-collection.md) to measure a job on the target host.
 
