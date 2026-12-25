@@ -13,6 +13,7 @@ from simopus.schema import (
     require_schema_version,
     require_string,
 )
+from simopus.utils.config_io import load_document
 from simopus.sdk.contracts import COLLECTED_BACKEND
 from simopus.sdk.perfdb.op_registry import (
     spec_by_plan_op,
@@ -684,14 +685,7 @@ def load_collect_plan(path: str | Path, *, text: str | None = None) -> CollectPl
     then not read again. The suffix of ``path`` says whether the plan is YAML or JSON.
     """
     source = Path(path)
-    if text is None:
-        text = source.read_text(encoding="utf-8")
-    if source.suffix.lower() in {".yaml", ".yml"}:
-        import yaml  # type: ignore
-
-        payload = yaml.safe_load(text)
-    else:
-        payload = json.loads(text)
+    payload = load_document(source, text=text)
     if not isinstance(payload, Mapping):
         raise SchemaValidationError(f"{source}: collect_plan payload must be a mapping")
     return CollectPlan.from_dict(payload)

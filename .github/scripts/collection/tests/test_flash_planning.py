@@ -63,7 +63,7 @@ def test_config_routes_by_measured_work(tmp_path, checkpoint, collections, gpus)
     Site(settings).check_placement(meta, "flash")
 
 
-JOBS = Path(__file__).parents[1] / "jobs"
+JOBS = Path(__file__).parents[3] / "config/collector"
 FLASH = JOBS / "deepseek-v4.1-flash-tp2.yaml"
 LABEL = "deepseek-v4-1-flash-dspark_segments"
 

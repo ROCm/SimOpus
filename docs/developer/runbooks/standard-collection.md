@@ -593,9 +593,8 @@ directory: `huggingface/` and `aiperf/`, the Hugging Face files and the dataset
 files of its AgentX client
 ([the environment of a simulation](../../../docker/README.md#the-environment-of-a-simulation)).
 What a simulation downloaded has to be downloaded again with network access
-before a simulation that runs offline. The model code Transformers copies for
-a simulation is in the scratch directory, in a directory of that simulation:
-`simulation-<random>/hf_modules/`.
+before a simulation that runs offline. Transformers copies model code into
+`simulation-<random>/<output-name>/hf_modules/` under the scratch directory.
 The model configurations that `simopus collector --list` downloads are not in
 the cache directory: `--cache-dir` names their directory,
 `~/.cache/simopus/model_configs` by default.

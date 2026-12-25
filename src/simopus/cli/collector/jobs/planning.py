@@ -24,7 +24,6 @@ model needs follow from them.
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -43,6 +42,7 @@ from simopus.sdk import (
     normalize_gpu_product_name,
     operation_collect_plan,
 )
+from simopus.utils.config_io import grid_points
 
 PLAN_SCHEMA_VERSION = 4
 BACKEND = "sglang"
@@ -343,11 +343,7 @@ def operation_plan(job: Job) -> CollectPlan | None:
     for entry in job.collect.values():
         if entry.op is None:
             continue
-        axes = list(entry.grid)
-        operations.setdefault(entry.op, []).extend(
-            dict(zip(axes, values))
-            for values in itertools.product(*(entry.grid[axis] for axis in axes))
-        )
+        operations.setdefault(entry.op, []).extend(grid_points(entry.grid))
     if not operations:
         return None
     try:

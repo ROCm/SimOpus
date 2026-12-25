@@ -105,7 +105,10 @@ with both `a` and `b` holding the first patch.
 
 `docker/agentx-harness-requirements.txt` pins every package the Harness runs with. The
 image build installs them without resolving dependencies and checks them with
-`uv pip check`, so a change that needs another package adds its pinned version there.
+`uv pip check`. The [dependency patch](../../../docker/agentx-harness-dependencies.patch)
+updates the fetched `pyproject.toml` for the pinned aiohttp and Pillow releases.
+When changing a pin, verify a fresh install and a real replay. If the Harness
+changes its supported versions, update or remove the corresponding patch hunk.
 
 ## Compare retained workloads
 

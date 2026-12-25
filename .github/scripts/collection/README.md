@@ -632,7 +632,7 @@ otherwise measure on GPUs that the sites' own jobs may be using.
 ## Workflows and environment
 
 Each model workflow `collect-<job>.yml` runs the matching
-`.github/scripts/collection/jobs/<job>.yaml`. Start it directly or run
+`.github/config/collector/<job>.yaml`. Start it directly or run
 **collect-dashboard** (`collect-dashboard.yml`) to call all eight in parallel.
 Each model workflow calls `collect.yml` on a `collection-wait` runner, requests the
 `cluster` site and returns the ID of its own artifact. A failed job leaves
@@ -644,6 +644,11 @@ run, source revision, configuration and file digests, then merges every
 listed PerfDB, including any separate task files. The parent uploads
 `perfdb-dashboard-<run_id>-<run_attempt>` with `perfdb.sqlite` and a
 `manifest.json` that maps each input file's run IDs to the merged run IDs.
+Only the subsequent publish job has `contents: write`. It runs on GitHub-hosted
+Ubuntu and uploads those two files to the rolling
+[`dashboard-data-latest` prerelease](https://github.com/ROCm/SimOpus/releases/tag/dashboard-data-latest).
+The [prediction workflows](../../../docs/developer/runbooks/dashboard-collections.md#run-predictions-in-github-actions)
+verify the database digest in that manifest before running on CPU.
 The eight original artifacts remain available even if the merge fails.
 The merge takes its job list from `merge.needs` in `collect-dashboard.yml`,
 so independent jobs such as GEMM can share the same configuration directory.
@@ -693,9 +698,9 @@ deploys the corresponding agent before starting new workers.
 See [Sites](#sites) for the effect on running jobs and recovery. Use the
 `cancel` CLI command to withdraw one request or one active attempt.
 
-`collect-gemm.yml` calls `collect.yml` once with `jobs/gemm.yaml`. The
-daemon decides how to divide the job into tasks and which site, framework
-and image to use.
+`collect-gemm.yml` calls `collect.yml` once with
+`.github/config/collector/gemm.yaml`. The daemon decides how to divide the
+job into tasks and which site, framework and image to use.
 
 GitHub logs step environments. Treat inputs as public and use site
 aliases. Keep node, partition and reservation choices in site settings or

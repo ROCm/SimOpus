@@ -14,5 +14,5 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/scripts/collection/jobs/deepseek-v4.1-flash-tp4.yaml
+      config: .github/config/collector/deepseek-v4.1-flash-tp4.yaml
       site: cluster

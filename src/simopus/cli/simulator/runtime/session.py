@@ -1,4 +1,4 @@
-"""``simopus simulator --run``: one simulated SGLang server and one workload.
+"""``simopus simulator --run``: one simulated SGLang server per workload.
 
 The server configuration holds the SGLang server arguments (``server_args``), the
 SGLang Simulator settings (``simulation``) and, optionally, environment variables of the
@@ -24,8 +24,12 @@ import subprocess
 import sys
 import time
 
-
-from simopus.cli.simulator.configuration import server_configuration
+from simopus.cli.common import UsageError
+from simopus.cli.simulator.configuration import (
+    Case,
+    expand_recipe,
+    server_configuration,
+)
 from simopus.cli.simulator.runtime import fixed_length
 from simopus.cli.simulator.runtime.processes import (
     child,
@@ -41,26 +45,40 @@ from simopus.utils.files import atomic_write_json
 READY_TIMEOUT = 600
 
 
-def run(args) -> Path:
+def run(args, case: Case | None = None) -> Path:
     with socket.socket() as http_socket:
         http_socket.bind(("127.0.0.1", 0))
-        return _run(args, http_socket)
+        return _run(args, http_socket, case)
 
 
-def _run(args, http_socket: socket.socket) -> Path:
+def _run(args, http_socket: socket.socket, case: Case | None) -> Path:
     from simopus import __revision__
     from simopus.sdk import perfdb_storage, resolve_perfdb_dir
 
     output = args.out.expanduser().absolute()
-    server_path = args.server_config.resolve(strict=True)
-    workload_path = args.workload_config.resolve(strict=True)
-    server, simulation, env = server_configuration(server_path)
-    workload = fixed_length.load(workload_path)
+    if case is None:
+        server_path = args.server_config.resolve(strict=True)
+        workload_path = args.workload_config.resolve(strict=True)
+        server_dir, client_dir = server_path.parent, workload_path.parent
+        server, simulation, env = server_configuration(server_path)
+        is_fixed = fixed_length.load(workload_path) is not None
+    else:
+        output = output / case.case_id
+        server_dir = client_dir = args.recipe.parent
+        workload_path = output / "workload-config.json"
+        server, simulation, env = case.settings
+        is_fixed = case.is_fixed
     perfdb_dir = resolve_perfdb_dir(args.perfdb_dir)
     perfdb = perfdb_storage(perfdb_dir)
     output.mkdir(parents=True)
-    shutil.copyfile(server_path, output / f"server-config{server_path.suffix}")
-    shutil.copyfile(workload_path, output / f"workload-config{workload_path.suffix}")
+    if case is None:
+        shutil.copyfile(server_path, output / f"server-config{server_path.suffix}")
+        shutil.copyfile(
+            workload_path, output / f"workload-config{workload_path.suffix}"
+        )
+    else:
+        atomic_write_json(output / "server-config.json", case.server)
+        atomic_write_json(workload_path, case.workload)
     port = http_socket.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     server.setdefault("served_model_name", simulation["predictor"].get("model_id"))
@@ -104,7 +122,7 @@ def _run(args, http_socket: socket.socket) -> Path:
         child(
             server_argv,
             env=server_env,
-            cwd=server_path.parent,
+            cwd=server_dir,
             log=output / "server.log",
             pass_fds=(http_socket.fileno(),),
         ) as server_process,
@@ -114,7 +132,7 @@ def _run(args, http_socket: socket.socket) -> Path:
         # The scheduler publishes its bound address before SGLang serves /model_info.
         endpoint_file = output / "simulator/coordinator-endpoint"
         coordinator = endpoint_file.read_text(encoding="utf-8").strip()
-        if workload is None:
+        if not is_fixed:
             client_argv = [
                 str(args.client_python),
                 "-B",
@@ -156,7 +174,7 @@ def _run(args, http_socket: socket.socket) -> Path:
         with child(
             client_argv,
             env=client_env,
-            cwd=workload_path.parent,
+            cwd=client_dir,
             log=output / "client.log",
         ) as client_process:
             wait_client(
@@ -180,12 +198,43 @@ def _run(args, http_socket: socket.socket) -> Path:
     return manifest
 
 
+def _run_recipe(args) -> Path | None:
+    args.recipe = args.recipe.resolve(strict=True)
+    cases = expand_recipe(args.recipe)
+    rows = [dict(case_id=case.case_id, parameters=case.parameters) for case in cases]
+    if args.dry_run:
+        print(json.dumps(dict(case_count=len(rows), cases=rows), indent=2))
+        return None
+
+    root = args.out.expanduser().absolute()
+    root.mkdir(parents=True)
+    shutil.copyfile(args.recipe, root / f"recipe{args.recipe.suffix}")
+    for case, row in zip(cases, rows):
+        try:
+            result = run(args, case)
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"{case.case_id}: {error}") from error
+        row["run_manifest"] = result.relative_to(root).as_posix()
+    manifest = root / "run.json"
+    atomic_write_json(manifest, dict(cases=rows))
+    return manifest
+
+
 def command(args) -> int:
     """``simopus simulator --run``: print the run manifest, or the failure and its logs."""
+    if (args.server_config is None) != (args.workload_config is None):
+        raise UsageError(
+            "supply --server-config and --workload-config together, or --recipe"
+        )
+    if args.dry_run and args.recipe is None:
+        raise UsageError("--dry-run requires --recipe")
     try:
-        manifest = run(args)
+        manifest = _run_recipe(args) if args.recipe else run(args)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"simopus simulator: {error}\nOutput: {args.out}", file=sys.stderr)
+        print(f"simopus simulator: {error}", file=sys.stderr)
+        if args.out is not None:
+            print(f"Output: {args.out}", file=sys.stderr)
         return 1
-    print(json.dumps(dict(run_manifest=str(manifest)), indent=2))
+    if manifest is not None:
+        print(json.dumps(dict(run_manifest=str(manifest)), indent=2))
     return 0

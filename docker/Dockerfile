@@ -83,7 +83,8 @@ ARG UV_HTTP_TIMEOUT=300
 #   package, with the notices for the crates and Rust standard library they link. The toolchain,
 #   the crates and the build files are in a directory that the step removes;
 # - the AgentX client: the AgentX Harness, a fork of AIPerf, at a commit of the fork with
-#   docker/agentx-harness-benchmark-id.patch, in an environment of its own with the packages
+#   docker/agentx-harness-benchmark-id.patch and docker/agentx-harness-dependencies.patch,
+#   in an environment of its own with the packages
 #   docker/agentx-harness-requirements.txt pins;
 # - the model files that are not in the repository, the tokenizer from Hugging Face, and the
 #   model configuration the SDK ships;
@@ -101,6 +102,7 @@ RUN --mount=type=bind,source=docker/environment.py,target=/simopus/docker/enviro
     --mount=type=bind,source=docker/sglang-http-listen-fd.patch,target=/simopus/docker/sglang-http-listen-fd.patch \
     --mount=type=bind,source=docker/torch-dynamo-config-logging.patch,target=/simopus/docker/torch-dynamo-config-logging.patch \
     --mount=type=bind,source=docker/agentx-harness-benchmark-id.patch,target=/simopus/docker/agentx-harness-benchmark-id.patch \
+    --mount=type=bind,source=docker/agentx-harness-dependencies.patch,target=/simopus/docker/agentx-harness-dependencies.patch \
     --mount=type=bind,source=docker/agentx-harness-requirements.txt,target=/simopus/docker/agentx-harness-requirements.txt \
     --mount=type=bind,source=src/simopus/sdk/estimator/models/configs/deepseek-ai--DeepSeek-V4.1-Flash_config.json,target=/simopus/src/simopus/sdk/estimator/models/configs/deepseek-ai--DeepSeek-V4.1-Flash_config.json \
     UV_NO_CACHE=1 python /simopus/docker/environment.py add --sglang /sgl-workspace/sglang \

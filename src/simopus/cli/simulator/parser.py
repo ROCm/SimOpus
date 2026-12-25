@@ -13,14 +13,19 @@ def configure(parser: Command) -> None:
     parser.description = "Run a simulated SGLang server with a workload."
     run = parser.add_action(
         "run",
-        "Run a server configuration with a workload configuration.",
+        "Run a server and workload pair or a grid of simulations.",
         "simopus.cli.simulator.runtime.session",
         "command",
     )
-    run.add_argument(
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--recipe",
+        type=Path,
+        help="YAML or JSON with server, workload and a parameter grid.",
+    )
+    source.add_argument(
         "--server-config",
         type=Path,
-        required=True,
         help="Server configuration, a YAML or JSON file: SGLang server arguments "
         "(server_args), SGLang Simulator settings (simulation) and, optionally, "
         "environment variables of the server (env).",
@@ -28,15 +33,19 @@ def configure(parser: Command) -> None:
     run.add_argument(
         "--workload-config",
         type=Path,
-        required=True,
         help="Workload configuration, a YAML or JSON file: a fixed_length workload or "
         "a native AgentX Harness configuration.",
     )
-    run.add_argument(
+    destination = run.add_mutually_exclusive_group(required=True)
+    destination.add_argument(
         "--out",
         type=Path,
-        required=True,
         help="Output directory, which the command creates; it must not exist.",
+    )
+    destination.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate a recipe and print its cases without starting a server.",
     )
     run.add_argument(
         "--perfdb-dir",

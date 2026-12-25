@@ -45,11 +45,16 @@ DEFAULTS = dict(prefix_len=0, waves=10, seed=0, sampling_params={})
 
 def load(path: Path) -> dict | None:
     """The fixed-length workload of a workload file, or None for a Harness workload."""
-    document = load_config_mapping(path, label="workload configuration")
+    return parse(load_config_mapping(path, label="workload configuration"))
+
+
+def parse(document: dict) -> dict | None:
     if "fixed_length" not in document:
         return None
     if set(document) != {"fixed_length"}:
         raise ValueError("a fixed_length workload file holds only fixed_length")
+    if not isinstance(document["fixed_length"], dict):
+        raise ValueError("fixed_length must be a mapping")
     workload = {**DEFAULTS, **document["fixed_length"]}
     unknown = sorted(workload.keys() - {"isl", "osl", "concurrency", *DEFAULTS})
     missing = sorted({"isl", "osl", "concurrency"} - workload.keys())
@@ -58,7 +63,11 @@ def load(path: Path) -> dict | None:
             f"fixed_length: unknown fields {unknown}, missing fields {missing}"
         )
     if not (
-        workload["osl"] >= 2
+        all(
+            type(workload[key]) is int
+            for key in ("isl", "osl", "concurrency", "waves", "prefix_len")
+        )
+        and workload["osl"] >= 2
         and workload["concurrency"] >= 1
         and workload["waves"] >= 1
         and 0 <= workload["prefix_len"] < workload["isl"]

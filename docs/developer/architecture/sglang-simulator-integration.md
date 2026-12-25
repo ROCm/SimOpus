@@ -155,7 +155,7 @@ The image also collects on GPUs, and every collection worker inherits its enviro
 | `docs/examples/simulator/` | The Simulator examples, each with the server and workload configurations it runs |
 | `docker/` | The image build, and the environment of the image on a host without Docker |
 | `docker/environment.py` | The commit of SGLang whose SGLang Simulator the image holds, and the commit of the AgentX Harness, the client of a simulation |
-| `docker/agentx-harness-benchmark-id.patch`, `docker/agentx-harness-requirements.txt` | What SimOpus changes in the AgentX Harness, and the packages it runs with |
+| `docker/agentx-harness-benchmark-id.patch`, `docker/agentx-harness-dependencies.patch`, `docker/agentx-harness-requirements.txt` | What SimOpus changes in the AgentX Harness, and the packages it runs with |
 
 The SDK never imports these orchestration or repository layers. Source
 installs and wheels execute the same CLI implementation. The source revision is

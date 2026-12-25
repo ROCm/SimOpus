@@ -42,6 +42,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import (
@@ -54,7 +55,7 @@ from pydantic_settings import (
 
 from simopus.schema import ExecMode, KvCacheDtype, TargetAttentionVariant
 from simopus.sdk import declared_software_versions
-from simopus.utils.config_io import load_config_mapping, unique_pairs
+from simopus.utils.config_io import expand_ranges, read_config_mapping, unique_pairs
 from simopus.utils.validation import require_unique
 
 JOB_SCHEMA_VERSION = 3
@@ -186,6 +187,11 @@ class Entry(BaseModel):
         description="Local model directory. Only tasks loading trained weights can "
         "fetch a missing checkpoint from the Hub.",
     )
+
+    @field_validator("grid", mode="before")
+    @classmethod
+    def _expand_ranges(cls, grid: Any) -> Any:
+        return expand_ranges(grid) if isinstance(grid, dict) else grid
 
     @model_validator(mode="after")
     def _one_subject(self) -> Entry:
@@ -345,8 +351,9 @@ def read_document(path: Path) -> tuple[dict[str, Any], str, Path]:
     """
     try:
         resolved = path.resolve(strict=True)
-        data = load_config_mapping(resolved, label="file", max_bytes=MAX_DOCUMENT_BYTES)
-        text = resolved.read_text(encoding="utf-8")
+        data, text = read_config_mapping(
+            resolved, label="file", max_bytes=MAX_DOCUMENT_BYTES
+        )
     except OSError as error:
         raise JobError(f"{path}: {error.strerror or error}") from error
     except ValueError as error:

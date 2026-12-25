@@ -67,7 +67,7 @@ def simulation_environment(output: Path, /, **values: str) -> dict[str, str]:
             "HF_HOME": f"{cache}/huggingface",
             "HF_HUB_CACHE": f"{cache}/huggingface/hub",
             "HF_DATASETS_CACHE": f"{cache}/huggingface/datasets",
-            "HF_MODULES_CACHE": f"{scratch_dir()}/{_SIMULATION}/hf_modules",
+            "HF_MODULES_CACHE": f"{scratch_dir()}/{_SIMULATION}/{output.name}/hf_modules",
             "AIPERF_DATASET_MMAP_CACHE_DIR": f"{cache}/aiperf/dataset_mmap",
         }
     if work:

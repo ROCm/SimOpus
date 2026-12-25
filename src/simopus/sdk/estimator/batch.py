@@ -227,7 +227,6 @@ def build_prediction_release(
         raise ValueError(
             "effective recipe may change only the authored PerfDB release binding"
         )
-    expanded = expand_recipe(recipe)
     release_id = require_id(release_id, "dashboard.prediction_run.release_id")
     created_at = require_utc_timestamp(
         created_at, "dashboard.prediction_run.created_at"
@@ -246,10 +245,21 @@ def build_prediction_release(
         raise ValueError("max_cases must be positive")
     if not recipe.enabled or not recipe.tasks.prediction:
         raise ValueError(f"recipe {recipe.recipe_id} does not enable prediction")
-    if len(expanded.cases) > max_cases:
-        raise ValueError(
-            f"recipe expands to {len(expanded.cases)} cases, exceeding max_cases={max_cases}"
+    # A compact range can name millions of cases. Check the full grid before expansion.
+    count = (
+        len(recipe.scenarios)
+        * len(recipe.precisions)
+        * sum(
+            math.prod(map(len, space.to_dict().values()))
+            for space in (recipe.search_space.static, recipe.search_space.disagg)
+            if space is not None
         )
+    )
+    if count > max_cases:
+        raise ValueError(
+            f"recipe expands to {count} cases, exceeding max_cases={max_cases}"
+        )
+    expanded = expand_recipe(recipe)
     requested_ids = set(case_ids)
     expanded_by_id = {case.case_id: case for case in expanded.cases}
     unknown_ids = sorted(requested_ids - set(expanded_by_id))

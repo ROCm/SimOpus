@@ -8,4 +8,4 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/scripts/collection/jobs/gemm.yaml
+      config: .github/config/collector/gemm.yaml

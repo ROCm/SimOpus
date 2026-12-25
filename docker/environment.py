@@ -32,7 +32,8 @@ compilation. It downloads the Harness, the tokenizer, the simulator and the inst
 rustup from the addresses below; rustup, Cargo and uv download the Rust toolchain, the
 crates and the packages of the client. DIR/work takes the place of the image's work
 directory /work, with the cache directory in it, and DIR/perfdb that of its PerfDB
-directory /perfdb, with a new PerfDB as the image has. `run` gives a command the variables
+directory /perfdb. Pass `install --no-perfdb` to omit the new, empty PerfDB when a
+prediction will use an existing collection. `run` gives a command the variables
 of the image with the paths of DIR in place of the image's.
 
 `describe` prints what environment.json records, for the Python that runs it: `lock` runs
@@ -159,11 +160,15 @@ RUNTIMES = ("simopus", "inferencex")
 #   sampling parameters have no watermark: the simulator expects both as 0.5.21 has them;
 # - it reports the details of a prompt only when the prompt reused cached tokens: the
 #   Harness takes their absence as no cached token.
+HARNESS_PATCHES = (
+    "agentx-harness-benchmark-id.patch",
+    "agentx-harness-dependencies.patch",
+)
 PATCHES = {
     "simopus": {
         "sglang": ("sglang-http-listen-fd.patch",),
         "simulator": (),
-        "harness": ("agentx-harness-benchmark-id.patch",),
+        "harness": HARNESS_PATCHES,
     },
     "inferencex": {
         "sglang": (
@@ -171,10 +176,7 @@ PATCHES = {
             "inferencex-sglang-cpu-overlap.patch",
         ),
         "simulator": ("inferencex-sglang-simulator.patch",),
-        "harness": (
-            "agentx-harness-benchmark-id.patch",
-            "inferencex-agentx-harness.patch",
-        ),
+        "harness": (*HARNESS_PATCHES, "inferencex-agentx-harness.patch"),
     },
 }
 # The Python of the AgentX client where the runtime's is older than the Harness needs
@@ -610,7 +612,7 @@ def add(sglang: Path, python: Path, work: Path, runtime: str = RUNTIMES[0]) -> N
         directory.chmod(0o1777)
 
 
-def install(prefix: Path) -> None:
+def install(prefix: Path, *, new_perfdb: bool = True) -> None:
     """Build in `prefix` the environment environment.json records, with what SimOpus adds."""
     recorded = json.loads(LOCK.read_text(encoding="utf-8"))
     distributions = dict(recorded["distributions"])
@@ -664,9 +666,16 @@ def install(prefix: Path) -> None:
     # SimOpus from this checkout, as the image installs its wheel: without dependencies.
     pip(python, REPOSITORY)
     variables = environment(prefix, [])
-    # A new PerfDB, as the image has in its PerfDB directory.
-    perfdb = variables["SIMOPUS_PERFDB_DIR"]
-    run(venv / "bin/simopus", "perfdb", "--init", "--perfdb-dir", perfdb, env=variables)
+    if new_perfdb:
+        perfdb = variables["SIMOPUS_PERFDB_DIR"]
+        run(
+            venv / "bin/simopus",
+            "perfdb",
+            "--init",
+            "--perfdb-dir",
+            perfdb,
+            env=variables,
+        )
     # Without its compiled Rust extensions, SGLang uses Python in their place and does not
     # fail: the runtime has to load them on this host.
     load = "".join(RUST_EXTENSIONS.values())
@@ -749,6 +758,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     installing = commands.add_parser("install", help="build the host environment")
     installing.add_argument("--prefix", type=Path, required=True, help="new directory")
+    installing.add_argument(
+        "--no-perfdb", action="store_true", help="omit the empty PerfDB"
+    )
     running = commands.add_parser("run", help="run a command in the host environment")
     running.add_argument("--prefix", type=Path, required=True)
     running.add_argument(
@@ -763,7 +775,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "add":
         add(args.sglang, args.python, args.work, args.runtime)
     elif args.command == "install":
-        install(args.prefix.resolve())
+        install(args.prefix.resolve(), new_perfdb=not args.no_perfdb)
     else:
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         os.execvpe(command[0], command, environment(args.prefix.resolve(), args.env))

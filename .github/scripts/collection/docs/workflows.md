@@ -18,7 +18,7 @@
 
 以 [GEMM](../../../workflows/collect-gemm.yml) 为例，文件名和 Actions 显示名都以 `collect-` 开头，具体工作流在 **job 层** 调用共享的 [collect.yml](../../../workflows/collect.yml)。
 
-1. 在 [.github/scripts/collection/jobs](../jobs/) 新建 `<任务名>.yaml`。从最接近的配置开始，按[采集作业格式](../../../../docs/user/reference/collect-jobs.md)填写测点和启动参数。模型路径使用容器内路径。主机名、宿主路径、密钥和令牌留在站点侧。
+1. 在 [.github/config/collector](../../../config/collector/) 新建 `<任务名>.yaml`。从最接近的配置开始，按[采集作业格式](../../../../docs/user/reference/collect-jobs.md)填写测点和启动参数。模型路径使用容器内路径。主机名、宿主路径、密钥和令牌留在站点侧。
 2. 新建 `.github/workflows/collect-<任务名>.yml`，把示例中的两个 `gemm` 换成同一个任务名。
 
 ```yaml
@@ -31,7 +31,7 @@ jobs:
   collect:
     uses: ./.github/workflows/collect.yml
     with:
-      config: .github/scripts/collection/jobs/gemm.yaml
+      config: .github/config/collector/gemm.yaml
 ```
 
 3. `config` 和 `plan` 二选一。`plan` 指向完整的 JSON 计划。两种路径都须指向当前提交内的文件。省略 `site` 时由 daemon 选站，也可以提供获准的站点别名。默认 runner 标签为 `collection-wait`。[可选参数](../README.zh-CN.md#工作流参数)由共享工作流传递。
@@ -52,6 +52,8 @@ git diff --check
 [子工作流示例](../../../workflows/collect-deepseek-r1.yml)同时声明 `workflow_dispatch` 和 `workflow_call`，传入 `site: cluster`，并从 `jobs.collect.outputs.artifact_id` 导出 `artifact_id`。总工作流的 `merge` 等待八项全部成功，按返回的 ID 分目录下载，校验运行、版本、配置和文件摘要。
 
 合并后的 `perfdb-dashboard-<run_id>-<run_attempt>` 属于总工作流，包含 `perfdb.sqlite` 和记录原始与新 `run_id` 对应关系的 `manifest.json`。合并失败时仍可下载成功的单项产物。
+
+合并成功后，独立的 `publish` 作业在 GitHub 托管的 Ubuntu 上把这两个文件发布到 [`dashboard-data-latest`](https://github.com/ROCm/SimOpus/releases/tag/dashboard-data-latest)。只有该作业使用 `contents: write`。随后可手动运行 [predict-dashboard](../../../workflows/predict-dashboard.yml)，用同一份已校验的 PerfDB 并行执行三组预测。
 
 独立工作流无需加入总工作流。更换成员时一并更新父工作流中的调用、job 的 `name`（等于配置文件名去掉扩展名）、`merge.needs`、下载 ID 列表和测试。成员数由工作流定义。
 

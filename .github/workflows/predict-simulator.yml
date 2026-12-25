@@ -1,0 +1,148 @@
+name: predict-simulator
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: Fixed or AgentX recipe stem
+        required: true
+        type: string
+      perfdb_artifact_id:
+        description: If absent, download the current Dashboard release
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    # Build native extensions on the same Ubuntu release as the CPU workers.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      variants: ${{ steps.build.outputs.variants }}
+      root: ${{ steps.build.outputs.root }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/scripts/prediction
+        with:
+          artifact-id: ${{ inputs.perfdb_artifact_id }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the CPU environment once and split the recipe by its first grid
+        id: build
+        shell: bash
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          [[ "$SUITE" == fixed || "$SUITE" == agentx ]]
+          root=$(mktemp -d /tmp/simopus.XXXXXXXX)
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+          python -m pip install uv==0.13.6
+          # Include the venv's interpreter in the archive. Its paths are absolute.
+          export UV_PYTHON_INSTALL_DIR="$root/python" UV_PYTHON_PREFERENCE=only-managed UV_NO_CACHE=1
+          python docker/environment.py install --prefix "$root/runtime" --no-perfdb
+          mv "$RUNNER_TEMP/dashboard-data" "$root/data"
+          variants=$("$root/runtime/venv/bin/python" .github/scripts/prediction/dashboard_recipes.py \
+            "$root/data" "$root/inputs" ".github/config/simulator/$SUITE.yaml" \
+            --model-dir "$root/runtime/work/model")
+          echo "variants=$variants" >> "$GITHUB_OUTPUT"
+          tar -C "$root" -I 'zstd -T0 -1' -cf "$RUNNER_TEMP/simulator.tar.zst" .
+      - name: Share the runtime, collection and recipes with the matrix
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  simulate:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fan out Fixed on GitHub. The dedicated CPU runner runs AgentX in parallel locally.
+        variant: ${{ fromJSON(inputs.suite == 'agentx' && '["all"]' || needs.prepare.outputs.variants) }}
+    runs-on: ${{ inputs.suite == 'agentx' && 'prediction' || 'ubuntu-24.04' }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Run the selected simulations
+        id: simulations
+        shell: bash
+        env:
+          ROOT: ${{ needs.prepare.outputs.root }}
+          SUITE: ${{ inputs.suite }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          # The archived venv needs its original path. Only clean up a directory we created.
+          mkdir -m 700 -- "$ROOT"
+          trap 'rm -rf -- "$ROOT"' EXIT
+          tar -C "$ROOT" --zstd -xf "$RUNNER_TEMP/simulator.tar.zst"
+          rm "$RUNNER_TEMP/simulator.tar.zst"
+          results="$RUNNER_TEMP/predictions"
+          mkdir "$results"
+          cp "$ROOT/data/manifest.json" "$results/"
+          echo "results=$results" >> "${GITHUB_OUTPUT:-/dev/null}"
+          if [[ "$SUITE" == agentx ]]; then
+            # The Harness shares the trace cache. Each replay has a private scratch directory.
+            export HF_HUB_OFFLINE= HF_DATASETS_OFFLINE= TRANSFORMERS_OFFLINE=
+            recipes=("$ROOT"/inputs/recipes/*.yaml)
+          else
+            recipes=("$ROOT/inputs/recipes/$VARIANT.yaml")
+          fi
+          SECONDS=0
+          pids=()
+          for recipe in "${recipes[@]}"; do
+            name=${recipe##*/}
+            name=${name%.yaml}
+            scratch="$ROOT/runtime/work/scratch/$name"
+            mkdir "$scratch"
+            python3 docker/environment.py run --prefix "$ROOT/runtime" \
+              --env "SIMOPUS_SCRATCH_DIR=$scratch" -- \
+              simopus simulator --run --recipe "$recipe" --perfdb-dir "$ROOT/data" \
+              --out "$results/$name" &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          if [[ "$SUITE" == agentx && "$status" == 0 ]]; then
+            {
+              echo "### AgentX elapsed time"
+              echo "All parallel replays finished in ${SECONDS}s, including dataset preparation."
+              echo
+              echo "| Variant | Wall time (s) |"
+              echo "| --- | ---: |"
+              for recipe in "${recipes[@]}"; do
+                name=$(basename "$recipe" .yaml)
+                jq -er --arg name "$name" '"| \($name) | \(.wall_seconds | round) |"' \
+                  "$results/$name/case-000001/run.json"
+              done
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Upload Simulator results
+        if: ${{ !cancelled() && steps.simulations.outputs.results != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: predict-${{ inputs.suite }}-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.simulations.outputs.results }}
+          if-no-files-found: error

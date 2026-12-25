@@ -17,7 +17,7 @@ import pytest
 WORKFLOW = Path(".github/workflows/collect.yml")
 DASHBOARD = WORKFLOW.with_name("collect-dashboard.yml")
 # Standalone workflows outside Collect Dashboard and their job files.
-JOBS = Path(".github/scripts/collection/jobs")
+JOBS = Path(".github/config/collector")
 CALLERS = {
     WORKFLOW.with_name("collect-gemm.yml"): JOBS / "gemm.yaml",
 }
@@ -543,6 +543,7 @@ def test_collection_ci_runs_offline_suite_on_hosted_pull_requests():
     config = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)
     assert {
         ".github/scripts/collection/**",
+        f"{JOBS}/**",
         str(WORKFLOW),
         ".github/workflows/collect-*.yml",
         ".github/workflows/collection-daemon-*.yml",
@@ -578,6 +579,24 @@ def test_dashboard_calls_each_independent_collection_and_downloads_its_upload():
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     merge = jobs.pop("merge")
+    publish = jobs.pop("publish")
+    assert publish["needs"] == "merge"
+    assert publish["permissions"] == {"contents": "write"}
+    assert publish["runs-on"] == "ubuntu-latest"
+    assert publish["concurrency"] == "dashboard-data-latest"
+    assert "if" not in publish and "continue-on-error" not in publish
+    assert merge["outputs"]["artifact_id"] == "${{ steps.upload.outputs.artifact-id }}"
+    fetch, release = publish["steps"]
+    assert fetch["uses"].startswith("actions/download-artifact@")
+    assert fetch["with"] == {
+        "artifact-ids": "${{ needs.merge.outputs.artifact_id }}",
+        "merge-multiple": "true",
+        "digest-mismatch": "error",
+    }
+    assert release["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "GH_REPO": "${{ github.repository }}",
+    }
     assert len(jobs) == len({job["name"] for job in jobs.values()}) == 8
     assert sorted(merge["needs"]) == sorted(jobs)
     assert merge["runs-on"] == "collection-short"

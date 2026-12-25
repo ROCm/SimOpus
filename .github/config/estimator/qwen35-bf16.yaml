@@ -1,0 +1,55 @@
+# Qwen3.5-397B-A17B BF16 on MI355X.
+schema_version: 1
+id: qwen35-bf16-pd
+owner: simopus
+enabled: true
+model_config: Qwen--Qwen3.5-397B-A17B--bf16_config.json
+model:
+  id: Qwen/Qwen3.5-397B-A17B
+  revision: 8472618112abcbd45acbcdc58436aff4233c23f7
+platform:
+  gpu: mi355x
+  gpu_count: 8
+  topology: xgmi-8
+framework:
+  name: sglang
+  version: 0.5.22
+perfdb:
+  release_id: perfdb-local
+  collected_at: ["2026-11-22T20:11Z"]
+scenarios:
+  - {id: 512-512, isl: 512, osl: 512}
+  - {id: 1k-512, isl: 1024, osl: 512}
+  - {id: 1k-1k, isl: 1024, osl: 1024}
+  - {id: 2k-1k, isl: 2048, osl: 1024}
+precisions:
+  - {id: bf16, attn_dtype: bfloat16, kv_cache_dtype: bfloat16}
+search_space:
+  static: null
+  disagg:
+    prefill_tp_size: [4]
+    prefill_pp_size: [1]
+    decode_tp_size: [4]
+    decode_pp_size: [1]
+    prefill_attention_dp_size: [1]
+    decode_attention_dp_size: [1]
+    prefill_moe_tp_size: [null]
+    prefill_moe_ep_size: [2]
+    decode_moe_tp_size: [null]
+    decode_moe_ep_size: [2]
+    prefill_batch_size: [1]
+    decode_batch_size: [1, 4, 8, 16, 32, 64]
+    prefill_num_workers: [1]
+    decode_num_workers: [1]
+    prefill_exec_mode: [eager]
+    decode_exec_mode: [cuda_graph]
+    moe_distribution: [auto]
+    kv_transfer_backend: [mori]
+tasks: {prediction: true, real_run: false}
+schedule: {daily: false, manual: true}
+policy:
+  timeout_seconds: 10800
+  warmup_runs: 0
+  repetitions: 1
+  aggregation: mean
+  visibility: public

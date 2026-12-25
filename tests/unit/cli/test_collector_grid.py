@@ -14,7 +14,7 @@ from simopus.sdk.estimator.models.umd.scan_grids import get_worker_scan_points
 from simopus.sdk.perfdb import engine, op_registry
 from simopus.sdk.perfdb.schema import ddl
 
-JOBS = Path(__file__).resolve().parents[3] / ".github/scripts/collection/jobs"
+JOBS = Path(__file__).resolve().parents[3] / ".github/config/collector"
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 VARIANTS = ["candidate_unfiltered", "candidate_filtered"]
 
@@ -30,6 +30,31 @@ def registry(tmp_path_factory):
             ddl.load_initial_data(connection)
         yield path.parent
         op_registry.clear_cache(path)
+
+
+def test_job_retains_the_parsed_text_and_expands_ranges(tmp_path, monkeypatch):
+    path = tmp_path / "job.yml"
+    text = """\
+collect:
+  model:
+    model: deepseek-ai/DeepSeek-V4.1-Flash
+    grid: {batch_size: {start: 3, stop: 0, step: -1}, prefill_extend_len: [128]}
+  op:
+    op: gemm
+    grid: {m: {start: 1, stop: 4}, n: [64], k: [32], quant: [bfloat16]}
+"""
+    path.write_bytes(text.encode())
+    monkeypatch.setattr(Path, "read_text", lambda *a, **kw: pytest.fail("second read"))
+    command, original = parse_command(["--config", str(path)])
+    assert original == text
+    assert command.collect["model"].grid["batch_size"] == [3, 2, 1]
+    assert command.collect["op"].grid["m"] == [1, 2, 3]
+
+    path.write_text(
+        text.replace("stop: 4", "stop: 10001").replace("n: [64]", "n: [32, 64]")
+    )
+    with pytest.raises(JobError, match="maximum of 10000 combinations"):
+        parse_command(["--config", str(path)])
 
 
 def test_collect_job_routes_both_graphs_only_for_the_named_decode_points(

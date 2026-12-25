@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [collection-wait, collection-short]
+  labels: [collection-wait, collection-short, prediction]
